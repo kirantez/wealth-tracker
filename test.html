@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Connection test</title>
+  <style>body{font-family:sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
+  button{padding:.6rem 1rem;margin:.3rem 0}pre{background:#f4f4f4;padding:1rem;overflow:auto}</style>
+</head>
+<body>
+  <h2>Wealth Tracker: connection test</h2>
+  <input id="sid" placeholder="Sheet ID" style="width:100%;padding:.5rem">
+  <button id="save">Save Sheet ID</button><br>
+  <button id="signin">1. Sign in with Google</button><br>
+  <button id="read">2. Read Config tab</button><br>
+  <button id="write">3. Write + read + delete a test row (Disbursements)</button>
+  <pre id="out">Ready.</pre>
+
+  <script src="https://accounts.google.com/gsi/client" async defer onload="boot()"></script>
+  <script src="js/config.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/sheets.js"></script>
+  <script>
+    const out = t => document.getElementById('out').textContent =
+      typeof t === 'string' ? t : JSON.stringify(t, null, 2);
+    const $ = id => document.getElementById(id);
+    $('sid').value = Sheets.getId() || '';
+    $('save').onclick = () => { Sheets.setId($('sid').value); out('Sheet ID saved in this browser.'); };
+    function boot() { Auth.init(); }
+    const run = fn => async () => { try { await fn(); } catch (e) { out('ERROR: ' + e.message); } };
+
+    $('signin').onclick = run(async () => { await Auth.getToken(); out('Signed in.'); });
+    $('read').onclick = run(async () => out(await Sheets.getConfig()));
+    $('write').onclick = run(async () => {
+      const r = await Sheets.add('Disbursements', { date: '2000-01-01', amount: 1, note: 'TEST' });
+      const after = await Sheets.readAll('Disbursements');
+      await Sheets.remove('Disbursements', r.id);
+      const end = await Sheets.readAll('Disbursements');
+      out({ added: r, rowsWhileTestExisted: after.length, rowsAfterDelete: end.length });
+    });
+  </script>
+</body>
+</html>
