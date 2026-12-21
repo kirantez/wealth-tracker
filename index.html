@@ -142,18 +142,58 @@
     </section>
   </div>
 
-  <!-- 5. SCENARIOS / COMPARATOR -->
+  <!-- 5. SCENARIOS / COMPARATOR (BASE VS SMART PLAN 1, 2, 3, 4) -->
   <div id="p-scen" class="page" hidden>
-    <section class="card" id="whatif">
-      <h2>Prepayment What-If Comparator <small class="muted">(never saved)</small></h2>
-      <label>Monthly extra prepayment: <b id="wiVal"></b></label>
-      <input type="range" id="wi" min="0" max="150000" step="5000">
-      <div id="wiOut"></div>
-      <div id="sens" class="scroll" style="margin-top:.8rem"></div>
+    <section class="card">
+      <div class="head-row">
+        <div>
+          <h2>Base Plan <small class="muted">(Full Sanctioned Loan — drag sliders to adjust; saved in browser only)</small></h2>
+        </div>
+        <button type="button" id="scenResetBase" class="btn-sm">Reset to Settings</button>
+      </div>
+
+      <div class="base-grid">
+        <div class="drag-field">
+          <div class="drag-head"><span>Sanctioned Loan Amount</span><input id="sb_amt" type="number" step="100000" min="500000" max="50000000"></div>
+          <input id="sb_amtRange" type="range" min="500000" max="20000000" step="100000">
+        </div>
+        <div class="drag-field">
+          <div class="drag-head"><span>Interest Rate (% p.a.)</span><input id="sb_rate" type="number" step="0.05" min="4" max="18"></div>
+          <input id="sb_rateRange" type="range" min="5" max="14" step="0.05">
+        </div>
+        <div class="drag-field">
+          <div class="drag-head"><span>Tenure (Months)</span><input id="sb_ten" type="number" step="1" min="12" max="360"></div>
+          <input id="sb_tenRange" type="range" min="12" max="360" step="12">
+        </div>
+        <div class="drag-field">
+          <div class="drag-head"><span>Monthly Budget Ref (₹)</span><input id="sb_bud" type="number" step="5000" min="10000" max="500000"></div>
+          <input id="sb_budRange" type="range" min="25000" max="250000" step="5000">
+        </div>
+        <div class="drag-field">
+          <div class="drag-head"><span>Loan Start Date (for SP-3/4 dates)</span></div>
+          <input id="sb_startDate" type="date">
+        </div>
+      </div>
+
+      <div id="sb_summary" class="base-strip"></div>
     </section>
+
+    <section id="smartPlansGrid" class="scen-grid-2x2"></section>
+
+    <section class="card">
+      <h2>Side-by-Side Comparison <small class="muted">(forecasts run up to each plan's own loan closure date; returns are estimates, not guaranteed)</small></h2>
+      <div id="scenMatrix" class="scroll"></div>
+    </section>
+
     <section class="two">
-      <div class="card"><h2>Expected Return Sensitivity</h2><div id="retTbl" class="scroll"></div></div>
-      <div class="card"><h2>Floating Rate Shock <small class="muted">(from next month)</small></h2><div id="rateTbl" class="scroll"></div></div>
+      <div class="card">
+        <h2>Loan Balance: Base vs Smart Plans (1–4)</h2>
+        <canvas id="cScenLoan"></canvas>
+      </div>
+      <div class="card">
+        <h2>HL Interest Cost vs Est. Investment Profit</h2>
+        <canvas id="cScenProfit"></canvas>
+      </div>
     </section>
   </div>
 
@@ -254,6 +294,7 @@
 <script src="js/loanEngine.js"></script>
 <script src="js/investEngine.js"></script>
 <script src="js/store.js"></script>
+<script src="js/scenarios.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

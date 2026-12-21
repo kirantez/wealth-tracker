@@ -16,7 +16,7 @@ const dm = d => LoanEngine.normDate(d).slice(0, 7);
 const makeUid = () => (Sheets.uid ? Sheets.uid() : Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
 
 const AUTO_REFRESH_MS = 300000; // 5 minutes
-let charts = {}, wiValue = null, signedIn = false, lastC = null;
+let charts = {}, signedIn = false, lastC = null;
 let qaMode = 'month', simDisbs = [], activeTab = 'overview', isBgRefresh = false;
 
 function draw(key, id, cfg) {
@@ -53,10 +53,6 @@ function planFor(raw, m) {
   });
   return hit;
 }
-const nextYM = ym => {
-  const [y, m] = ym.split('-').map(Number), i = y * 12 + m;
-  return `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}`;
-};
 
 // ---------- BANNERS ----------
 function banners(c, state) {
@@ -101,18 +97,14 @@ function renderOverview(c) {
       `Planned <b>${inr(c.planTotal)}</b> · Budget ref <b>${inr(budget)}</b> (${budget >= usedTotal ? inr(budget - usedTotal) + ' left' : inr(usedTotal - budget) + ' over'})`)
   ].join('');
 
-  // Remaining EMI Horizon: SIP Corpus vs HL Interest
   if (okLoan(c) && P && L.actual.closure) {
     const remMonths = InvestEngine.monthsUntil(L.actual.closure, c.asOf) || 0;
-    const remInterest = c.loan.rows
-      .filter(r => r.status === 'projected')
-      .reduce((s, r) => s + r.interestA, 0);
+    const remInterest = c.loan.rows.filter(r => r.status === 'projected').reduce((s, r) => s + r.interestA, 0);
     const curVal = T ? T.value : 0;
     const projSip = InvestEngine.project(curVal, P.plannedSip, P.returnPct, remMonths);
     const estGainInRem = projSip.futureValue - curVal - projSip.contributions;
     const beatDiff = estGainInRem - remInterest;
     const rateDiff = rate != null ? P.returnPct - rate : null;
-
     const totalWithEtf = P.plannedSip + (c.plannedEtf || 0);
     const projAll = c.plannedEtf > 0 ? InvestEngine.project(curVal, totalWithEtf, P.returnPct, remMonths) : null;
 
@@ -147,7 +139,6 @@ function renderOverview(c) {
     kill('beatHL');
   }
 
-  // 1L Budget Split & Usage
   $('allocMonth').textContent = `(${m})`;
   const pEmi = c.emi || 0, pPre = c.plannedPrepayment || 0, pMf = c.plannedSip || 0, pEtf = c.plannedEtf || 0;
   const pUnalloc = Math.max(0, budget - (pEmi + pPre + pMf + pEtf));
@@ -380,44 +371,6 @@ function renderMonth(c) {
     }).join('') + '</table>';
 }
 
-// ---------- 5. SCENARIOS ----------
-function renderScen(c) {
-  const ok = okLoan(c);
-  $('whatif').hidden = !ok;
-  if (!ok) { $('retTbl').innerHTML = $('rateTbl').innerHTML = '<p class="muted">No disbursement yet.</p>'; return; }
-  if (wiValue == null) wiValue = c.plannedPrepayment;
-  $('wi').value = wiValue; $('wiVal').textContent = inr(wiValue);
-  const s = Store.whatIf(wiValue).summary, p = c.corpus;
-  let cp = '';
-  if (p && s.actual.closure) {
-    const m = InvestEngine.monthsUntil(s.actual.closure, c.asOf);
-    cp = row('Corpus at that closure (est.)', short(InvestEngine.project(c.inv.totals.value, p.plannedSip, p.returnPct, m).futureValue));
-  }
-  $('wiOut').innerHTML = row('Projected closure', `${s.actual.closure} · ${s.actual.label}`) + row('Months saved', s.monthsSaved ?? '—') + row('Interest saved', `<span class="pos">${inr(s.interestSaved)}</span>`) + cp;
-  $('sens').innerHTML = '<table><tr><th>Prepay / Month</th><th>Closure</th><th>Tenure</th><th>Interest Saved</th></tr>' +
-    Store.sensitivity([0, 10000, 20000, 30000, 40000, 50000, 60000]).map(x => `<tr><td>${inr(x.prepayment)}</td><td>${x.closure || '—'}</td><td>${x.label}</td><td>${inr(x.interestSaved)}</td></tr>`).join('') + '</table>';
-
-  if (p) {
-    const m1 = InvestEngine.monthsUntil(c.loan.summary.actual.closure, c.asOf), v = c.inv.totals.value;
-    $('retTbl').innerHTML = '<table><tr><th>Return (est.)</th><th>At Smart Closure</th><th>At Contractual End</th></tr>' +
-      [8, 10, 12].map(r => {
-        const a = InvestEngine.project(v, p.plannedSip, r, m1).futureValue;
-        const b = c.corpus.atContractualEnd ? InvestEngine.project(v, p.plannedSip, r, InvestEngine.monthsUntil(c.loan.summary.contractual.closure, c.asOf)).futureValue : null;
-        return `<tr><td>${r}%</td><td>${short(a)}</td><td>${short(b)}</td></tr>`;
-      }).join('') + '</table><p class="muted">Estimates only, pre-tax. Not guaranteed.</p>';
-  } else $('retTbl').innerHTML = '<p class="muted">Set Assumed Return (%) in Settings.</p>';
-
-  const rows = c.loan.rows.filter(r => r.due <= c.asOf), base = (rows.length ? rows[rows.length - 1] : c.loan.rows[0]).rate, from = nextYM(c.asOf.slice(0, 7)) + '-01';
-  $('rateTbl').innerHTML = '<table><tr><th>Rate</th><th>EMI</th><th>Closure</th><th>Total Interest</th></tr>' +
-    [-1, -0.5, 0, 0.5, 1, 2].map(d => {
-      try {
-        const x = LoanEngine.build({ ...c.loanInput, rateHistory: [...c.loanInput.rateHistory, { effectiveDate: from, ratePct: base + d }] });
-        const fr = x.rows.find(r => r.status === 'projected') || x.rows[x.rows.length - 1];
-        return `<tr><td>${(base + d).toFixed(2)}%${d === 0 ? ' (now)' : ''}</td><td>${inr(fr.emi)}</td><td>${x.summary.actual.closure || '—'}</td><td>${inr(x.summary.actual.totalInterest)}</td></tr>`;
-      } catch (e) { return `<tr><td colspan="4">${esc(e.message)}</td></tr>`; }
-    }).join('') + '</table><p class="muted">Tenure is fixed, so higher rates increase the EMI.</p>';
-}
-
 // ---------- 6. SETTINGS ----------
 function renderSettings() {
   const raw = Store.state.raw, cfg = raw.config || {}, c = Store.state.computed;
@@ -474,8 +427,7 @@ $('planForm').addEventListener('submit', async e => {
   const m = $('planMsg'); m.className = 'msg'; m.textContent = 'Saving plan…';
   try {
     await Sheets.add('PlanSplit', {
-      effectiveDate: $('p_date').value,
-      loanPayment: '',
+      effectiveDate: $('p_date').value, loanPayment: '',
       prepaymentTarget: Number($('p_prepay').value) || 0,
       sip: Number($('p_sip').value) || 0,
       etf: Number($('p_etf').value) || 0,
@@ -503,40 +455,27 @@ $('setFundForm').addEventListener('submit', async e => {
     const name = $('sf_name').value.trim();
     const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || makeUid();
     const type = $('sf_type').value;
-    await Sheets.add('Funds', {
-      id, name, schemeCode: '', type, assetClass: $('sf_cls').value,
-      plan: type === 'MF' ? 'Direct' : '', active: true
-    });
+    await Sheets.add('Funds', { id, name, schemeCode: '', type, assetClass: $('sf_cls').value, plan: type === 'MF' ? 'Direct' : '', active: true });
     const sipAmt = Number($('sf_sip').value) || 0;
-    if (sipAmt > 0) {
-      await Sheets.add('SIPPlan', { id: makeUid(), fundId: id, amount: sipAmt, day: '', fromDate: Store.today(), toDate: '' });
-    }
+    if (sipAmt > 0) await Sheets.add('SIPPlan', { id: makeUid(), fundId: id, amount: sipAmt, day: '', fromDate: Store.today(), toDate: '' });
     $('sf_name').value = ''; $('sf_sip').value = '';
     await Store.refresh();
     m.className = 'msg ok'; m.textContent = 'Fund saved ✓';
   } catch (err) { m.className = 'msg err'; m.textContent = 'Error: ' + err.message; }
 });
 
-// ---------- 7. QUICK ADD (ALL-IN-ONE MONTH + ETF + AUTO-POPULATE) ----------
+// ---------- 7. QUICK ADD ----------
 const activeFunds = () => (Store.state.raw?.funds || []).filter(x => x.active !== false && String(x.active).toUpperCase() !== 'FALSE');
-const emiSuggestFor = dateStr => {
-  const c = Store.state.computed;
-  return c?.loan?.rows?.find(r => r.month === String(dateStr).slice(0, 7)) || null;
-};
+const emiSuggestFor = dateStr => Store.state.computed?.loan?.rows?.find(r => r.month === String(dateStr).slice(0, 7)) || null;
 
 function defaultFundAmounts(dateStr) {
   const raw = Store.state.raw || {}, m = String(dateStr).slice(0, 7);
-  const plan = planFor(raw, m) || {};
-  const funds = activeFunds();
-  const sipMap = {};
+  const plan = planFor(raw, m) || {}, funds = activeFunds(), sipMap = {};
   (raw.sipPlan || []).forEach(p => {
     const from = LoanEngine.normDate(p.fromDate), to = LoanEngine.normDate(p.toDate);
     if ((!from || from <= dateStr) && (!to || to >= dateStr)) sipMap[p.fundId] = Number(p.amount) || 0;
   });
-
-  const mfFunds = funds.filter(f => f.type !== 'ETF');
-  const etfFunds = funds.filter(f => f.type === 'ETF');
-  const out = {};
+  const mfFunds = funds.filter(f => f.type !== 'ETF'), etfFunds = funds.filter(f => f.type === 'ETF'), out = {};
   funds.forEach(f => {
     if (f.id in sipMap) out[f.id] = sipMap[f.id];
     else if (f.type !== 'ETF' && Number(plan.sip) > 0 && mfFunds.length) out[f.id] = Math.round(Number(plan.sip) / mfFunds.length);
@@ -550,19 +489,13 @@ function updateMonthPreview() {
   if (qaMode !== 'month' || !$('q_sum')) return;
   const raw = Store.state.raw || {}, c = Store.state.computed || {};
   const d = $('q_date').value || Store.today(), m = d.slice(0, 7);
-  const emi = Number($('q_emi')?.value) || 0;
-  const pre = Number($('q_pre')?.value) || 0;
+  const emi = Number($('q_emi')?.value) || 0, pre = Number($('q_pre')?.value) || 0;
   let inv = 0;
   activeFunds().forEach((_, i) => { inv += Number($(`qf_a${i}`)?.value) || 0; });
   inv += Number($('q_etfFallbackAmt')?.value) || 0;
-
-  const total = emi + pre + inv;
-  const budget = c.budget ?? 100000;
-  const diff = budget - total;
-
+  const total = emi + pre + inv, budget = c.budget ?? 100000, diff = budget - total;
   const alreadyEmi = (raw.loanTxns || []).some(x => (x.type === 'EMI' || x.type === 'InterestOnly') && dm(x.date) === m);
   $('q_dupWarn').textContent = alreadyEmi ? `⚠ An EMI is already logged for ${m}. Set EMI to 0 if only adding prepayment/investments.` : '';
-
   $('q_sum').innerHTML =
     row('Loan (EMI + Prepay)', inr(emi + pre)) +
     row('Investments (MF + ETF)', inr(inv)) +
@@ -572,9 +505,7 @@ function updateMonthPreview() {
 
 function populateMonthDefaults(dateStr) {
   const raw = Store.state.raw || {}, m = String(dateStr).slice(0, 7);
-  const r = emiSuggestFor(dateStr);
-  const plan = planFor(raw, m);
-
+  const r = emiSuggestFor(dateStr), plan = planFor(raw, m);
   if ($('q_emi')) {
     const mode = $('q_ltype')?.value || 'EMI';
     if (r) {
@@ -586,28 +517,20 @@ function populateMonthDefaults(dateStr) {
       $('q_ehint').textContent = 'No loan schedule yet (set Settings, Rate & Disbursement first).';
     }
   }
-  if ($('q_pre')) {
-    $('q_pre').value = plan && Number(plan.prepaymentTarget) > 0 ? Number(plan.prepaymentTarget) : '';
-  }
+  if ($('q_pre')) $('q_pre').value = plan && Number(plan.prepaymentTarget) > 0 ? Number(plan.prepaymentTarget) : '';
   const defs = defaultFundAmounts(dateStr);
-  activeFunds().forEach((f, i) => {
-    if ($(`qf_a${i}`)) $(`qf_a${i}`).value = defs[f.id] ?? '';
-  });
-  if ($('q_etfFallbackAmt')) {
-    $('q_etfFallbackAmt').value = plan && Number(plan.etf) > 0 ? Number(plan.etf) : '';
-  }
+  activeFunds().forEach((f, i) => { if ($(`qf_a${i}`)) $(`qf_a${i}`).value = defs[f.id] ?? ''; });
+  if ($('q_etfFallbackAmt')) $('q_etfFallbackAmt').value = plan && Number(plan.etf) > 0 ? Number(plan.etf) : '';
   updateMonthPreview();
 }
 
 function renderRecentEntries() {
-  const raw = Store.state.raw || {};
-  const items = [];
+  const raw = Store.state.raw || {}, items = [];
   (raw.loanTxns || []).forEach(x => items.push({ tab: 'LoanTxns', id: x.id, date: LoanEngine.normDate(x.date), label: x.type, amt: x.amount }));
   (raw.disbursements || []).forEach(x => items.push({ tab: 'Disbursements', id: x.id, date: LoanEngine.normDate(x.date), label: 'Disbursement', amt: x.amount }));
   (raw.rateHistory || []).forEach(x => items.push({ tab: 'RateHistory', id: x.id, date: LoanEngine.normDate(x.effectiveDate), label: `Rate ${x.ratePct}%`, amt: null }));
   (raw.invTxns || []).forEach(x => items.push({ tab: 'InvTxns', id: x.id, date: LoanEngine.normDate(x.date), label: `${x.type} (${x.fundId})`, amt: x.amount }));
   items.sort((a, b) => b.date.localeCompare(a.date));
-
   $('recentList').innerHTML = items.length
     ? '<table><tr><th>Date</th><th>Entry</th><th>Amount</th><th></th></tr>' +
       items.slice(0, 15).map(x => `<tr><td>${esc(x.date)}</td><td>${esc(x.label)}</td><td>${x.amt != null ? inr(x.amt) : '—'}</td><td><button type="button" class="btn-del" data-del="${esc(x.tab)}|${esc(x.id)}">Delete</button></td></tr>`).join('') + '</table>'
@@ -615,8 +538,7 @@ function renderRecentEntries() {
 }
 
 function renderQuickAdd() {
-  const raw = Store.state.raw, c = Store.state.computed, t = Store.today();
-  const funds = activeFunds();
+  const c = Store.state.computed, t = Store.today(), funds = activeFunds();
   const fOpts = funds.map(x => `<option value="${esc(x.id)}">${esc(x.name)} (${esc(x.type)})</option>`).join('');
   const h = $('qaForm');
 
@@ -625,22 +547,15 @@ function renderQuickAdd() {
     const hasEtfFund = funds.some(f => f.type === 'ETF');
     h.innerHTML = `
       <label>Transaction Date for this Month (past dates allowed)<input id="q_date" type="date" value="${t}" required></label>
-
       <div class="qa-box">
         <h3>Loan Repayment</h3>
         <div class="two-sm">
-          <label>Loan Payment Type
-            <select id="q_ltype"><option value="EMI">Regular EMI</option><option value="InterestOnly">Interest-Only (Pre-EMI)</option></select>
-          </label>
-          <label>EMI / Interest Paid (₹)
-            <input id="q_emi" type="number" step="0.01" placeholder="Auto-filled when schedule exists">
-          </label>
+          <label>Loan Payment Type<select id="q_ltype"><option value="EMI">Regular EMI</option><option value="InterestOnly">Interest-Only (Pre-EMI)</option></select></label>
+          <label>EMI / Interest Paid (₹)<input id="q_emi" type="number" step="0.01" placeholder="Auto-filled when schedule exists"></label>
         </div>
-        <p class="muted" id="q_ehint"></p>
-        <p class="qa-warn" id="q_dupWarn"></p>
+        <p class="muted" id="q_ehint"></p><p class="qa-warn" id="q_dupWarn"></p>
         <label>Principal Prepayment (₹, optional — auto-filled from Plan)<input id="q_pre" type="number" step="0.01" placeholder="0 to skip"></label>
       </div>
-
       <div class="qa-box">
         <h3>Mutual Funds &amp; ETFs <small class="muted">(auto-filled from Settings; set 0 or clear to skip)</small></h3>
         ${funds.map((f, i) => `
@@ -651,46 +566,38 @@ function renderQuickAdd() {
               <label>NAV / Price<input id="qf_n${i}" type="number" step="any" value="${px[f.id] || ''}" placeholder="Required if amt > 0"></label>
             </div>
           </div>`).join('')}
-
         ${!hasEtfFund ? `
           <div class="fund-row">
             <div class="fund-row-top"><b>ETF Investment</b><span class="tag info">ETF</span></div>
-            <label>ETF Name<input id="q_etfFallbackName" type="text" value="Nifty 50 ETF" placeholder="e.g. Nifty 50 ETF"></label>
+            <label>ETF Name<input id="q_etfFallbackName" type="text" value="Nifty 50 ETF"></label>
             <div class="two-sm">
               <label>Amount (₹)<input id="q_etfFallbackAmt" type="number" step="0.01" placeholder="0 to skip"></label>
               <label>ETF Price / Unit (₹)<input id="q_etfFallbackNav" type="number" step="any" placeholder="Required if amt > 0"></label>
             </div>
           </div>` : ''}
-
-        ${!funds.length ? '<p class="muted">Tip: Add your Mutual Funds in Settings (or "New Fund / ETF" above) so each SIP auto-populates here.</p>' : ''}
       </div>
-
       <div class="qa-summary" id="q_sum"></div>
       <label>Note (optional)<input id="q_note" type="text" placeholder="e.g. Monthly allocation"></label>
       <button type="submit" id="q_saveBtn" class="btn-primary">Save All Transactions for This Month</button>`;
     populateMonthDefaults(t);
   } else if (qaMode === 'disb') {
-    h.innerHTML = `
-      <label>Disbursement Date<input id="q_date" type="date" value="${t}" required></label>
+    h.innerHTML = `<label>Disbursement Date<input id="q_date" type="date" value="${t}" required></label>
       <label>Amount Disbursed (₹)<input id="q_amt" type="number" step="1" required></label>
       <label>Note (optional)<input id="q_note" type="text" placeholder="e.g. Tranche 1"></label>
       <button type="submit" class="btn-primary">Save Disbursement</button>`;
   } else if (qaMode === 'rate') {
-    h.innerHTML = `
-      <label>Effective Date (applies to that month)<input id="q_date" type="date" value="${t}" required></label>
+    h.innerHTML = `<label>Effective Date (applies to that month)<input id="q_date" type="date" value="${t}" required></label>
       <label>New Rate (% p.a.)<input id="q_rate" type="number" step="0.01" required></label>
       <p class="muted" id="q_hint"></p>
       <label>Note (optional)<input id="q_note" type="text"></label>
       <button type="submit" class="btn-primary">Save Rate Change</button>`;
   } else if (qaMode === 'price') {
-    h.innerHTML = `
-      <label>Date<input id="q_date" type="date" value="${t}" required></label>
+    h.innerHTML = `<label>Date<input id="q_date" type="date" value="${t}" required></label>
       <label>Fund / ETF<select id="q_fid" required>${fOpts || '<option value="">Add a fund first</option>'}</select></label>
       <label>Latest NAV / Price<input id="q_amt" type="number" step="any" required></label>
       <button type="submit" class="btn-primary">Update Price</button>`;
   } else if (qaMode === 'fund') {
-    h.innerHTML = `
-      <label>Fund / ETF Name<input id="q_name" type="text" required placeholder="e.g. Parag Parikh Flexi Cap"></label>
+    h.innerHTML = `<label>Fund / ETF Name<input id="q_name" type="text" required placeholder="e.g. Parag Parikh Flexi Cap"></label>
       <div class="two-sm">
         <label>Type<select id="q_ftype"><option value="MF">Mutual Fund</option><option value="ETF">ETF</option></select></label>
         <label>Asset Class<select id="q_cls"><option value="Equity">Equity</option><option value="Debt">Debt</option><option value="Gold">Gold</option><option value="Other">Other</option></select></label>
@@ -698,26 +605,14 @@ function renderQuickAdd() {
       <label>Default Monthly SIP / Buy (₹, optional)<input id="q_fsip" type="number" step="100" placeholder="Auto-populates Quick Add"></label>
       <button type="submit" class="btn-primary">Add Fund / ETF</button>`;
   } else if (qaMode === 'single') {
-    h.innerHTML = `
-      <label>Date<input id="q_date" type="date" value="${t}" required></label>
-      <label>Transaction Type
-        <select id="q_stype">
-          <option value="EMI">Loan: EMI</option>
-          <option value="Prepayment">Loan: Principal Prepayment</option>
-          <option value="InterestOnly">Loan: Interest-Only</option>
-          <option value="SIP">Inv: MF SIP</option>
-          <option value="Lumpsum">Inv: MF Lumpsum</option>
-          <option value="Buy">Inv: ETF Buy</option>
-          <option value="Sell">Inv: Sell / Redeem</option>
-        </select>
-      </label>
+    h.innerHTML = `<label>Date<input id="q_date" type="date" value="${t}" required></label>
+      <label>Transaction Type<select id="q_stype"><option value="EMI">Loan: EMI</option><option value="Prepayment">Loan: Principal Prepayment</option><option value="InterestOnly">Loan: Interest-Only</option><option value="SIP">Inv: MF SIP</option><option value="Lumpsum">Inv: MF Lumpsum</option><option value="Buy">Inv: ETF Buy</option><option value="Sell">Inv: Sell / Redeem</option></select></label>
       <label id="q_fidWrap" hidden>Fund / ETF<select id="q_fid">${fOpts}</select></label>
       <label>Amount (₹)<input id="q_amt" type="number" step="0.01" required></label>
       <label id="q_navWrap" hidden>NAV / Price<input id="q_nav" type="number" step="any"></label>
       <label>Note (optional)<input id="q_note" type="text"></label>
       <button type="submit" class="btn-primary">Save Transaction</button>`;
   }
-
   renderRecentEntries();
 }
 
@@ -730,13 +625,10 @@ $('qaPills').addEventListener('click', e => {
 });
 
 $('qaForm').addEventListener('change', e => {
-  if (qaMode === 'month' && (e.target.id === 'q_date' || e.target.id === 'q_ltype')) {
-    populateMonthDefaults($('q_date').value || Store.today());
-  }
+  if (qaMode === 'month' && (e.target.id === 'q_date' || e.target.id === 'q_ltype')) populateMonthDefaults($('q_date').value || Store.today());
   if (qaMode === 'single' && e.target.id === 'q_stype') {
     const isInv = ['SIP', 'Lumpsum', 'Buy', 'Sell'].includes(e.target.value);
-    $('q_fidWrap').hidden = !isInv;
-    $('q_navWrap').hidden = !isInv;
+    $('q_fidWrap').hidden = !isInv; $('q_navWrap').hidden = !isInv;
   }
 });
 
@@ -762,14 +654,11 @@ $('qaForm').addEventListener('submit', async e => {
   const savedLabels = [];
   try {
     if (qaMode === 'month') {
-      const dt = $('q_date').value, note = $('q_note').value.trim();
-      const ltype = $('q_ltype').value;
-      const emi = $('q_emi').value === '' ? 0 : Number($('q_emi').value);
-      const pre = $('q_pre').value === '' ? 0 : Number($('q_pre').value);
+      const dt = $('q_date').value, note = $('q_note').value.trim(), ltype = $('q_ltype').value;
+      const emi = $('q_emi').value === '' ? 0 : Number($('q_emi').value), pre = $('q_pre').value === '' ? 0 : Number($('q_pre').value);
       const jobs = [];
       if (emi > 0) jobs.push(['LoanTxns', { date: dt, type: ltype, amount: emi, note }, `${ltype} ${inr(emi)}`]);
       if (pre > 0) jobs.push(['LoanTxns', { date: dt, type: 'Prepayment', amount: pre, note }, `Prepay ${inr(pre)}`]);
-
       activeFunds().forEach((f, i) => {
         const a = Number($(`qf_a${i}`)?.value) || 0, nav = Number($(`qf_n${i}`)?.value) || 0;
         if (a <= 0) return;
@@ -777,25 +666,17 @@ $('qaForm').addEventListener('submit', async e => {
         jobs.push(['InvTxns', { date: dt, fundId: f.id, type: f.type === 'ETF' ? 'Buy' : 'SIP', amount: a, nav, units: '', note }, `${f.name} ${inr(a)}`]);
         jobs.push(['Prices', { date: dt, fundId: f.id, price: nav, source: 'manual' }, null]);
       });
-
       const fbAmt = Number($('q_etfFallbackAmt')?.value) || 0;
       if (fbAmt > 0) {
-        const fbName = ($('q_etfFallbackName')?.value || 'ETF Holding').trim();
-        const fbNav = Number($('q_etfFallbackNav')?.value) || 0;
+        const fbName = ($('q_etfFallbackName')?.value || 'ETF Holding').trim(), fbNav = Number($('q_etfFallbackNav')?.value) || 0;
         if (fbNav <= 0) throw new Error(`Enter ETF Price / Unit for ${fbName}.`);
         const fbId = fbName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || makeUid();
-        if (!activeFunds().some(f => f.id === fbId)) {
-          jobs.push(['Funds', { id: fbId, name: fbName, schemeCode: '', type: 'ETF', assetClass: 'Equity', plan: '', active: true }, null]);
-        }
+        if (!activeFunds().some(f => f.id === fbId)) jobs.push(['Funds', { id: fbId, name: fbName, schemeCode: '', type: 'ETF', assetClass: 'Equity', plan: '', active: true }, null]);
         jobs.push(['InvTxns', { date: dt, fundId: fbId, type: 'Buy', amount: fbAmt, nav: fbNav, units: '', note }, `${fbName} ${inr(fbAmt)}`]);
         jobs.push(['Prices', { date: dt, fundId: fbId, price: fbNav, source: 'manual' }, null]);
       }
-
       if (!jobs.length) throw new Error('Enter at least one amount > 0 to save.');
-      for (const [tab, rec, lbl] of jobs) {
-        await Sheets.add(tab, rec);
-        if (lbl) savedLabels.push(lbl);
-      }
+      for (const [tab, rec, lbl] of jobs) { await Sheets.add(tab, rec); if (lbl) savedLabels.push(lbl); }
     } else if (qaMode === 'disb') {
       await Sheets.add('Disbursements', { date: $('q_date').value, amount: Number($('q_amt').value), note: $('q_note').value.trim() });
     } else if (qaMode === 'rate') {
@@ -804,17 +685,14 @@ $('qaForm').addEventListener('submit', async e => {
       if (!$('q_fid').value) throw new Error('Add a fund first.');
       await Sheets.add('Prices', { date: $('q_date').value, fundId: $('q_fid').value, price: Number($('q_amt').value), source: 'manual' });
     } else if (qaMode === 'fund') {
-      const name = $('q_name').value.trim();
-      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || makeUid();
-      const type = $('q_ftype').value;
+      const name = $('q_name').value.trim(), id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || makeUid(), type = $('q_ftype').value;
       await Sheets.add('Funds', { id, name, schemeCode: '', type, assetClass: $('q_cls').value, plan: type === 'MF' ? 'Direct' : '', active: true });
       const fsip = Number($('q_fsip').value) || 0;
       if (fsip > 0) await Sheets.add('SIPPlan', { id: makeUid(), fundId: id, amount: fsip, day: '', fromDate: Store.today(), toDate: '' });
     } else if (qaMode === 'single') {
       const st = $('q_stype').value, dt = $('q_date').value, amt = Number($('q_amt').value), note = $('q_note').value.trim();
-      if (['EMI', 'Prepayment', 'InterestOnly'].includes(st)) {
-        await Sheets.add('LoanTxns', { date: dt, type: st, amount: amt, note });
-      } else {
+      if (['EMI', 'Prepayment', 'InterestOnly'].includes(st)) await Sheets.add('LoanTxns', { date: dt, type: st, amount: amt, note });
+      else {
         const fid = $('q_fid').value, nav = Number($('q_nav').value);
         if (!fid) throw new Error('Add a fund first.');
         if (nav <= 0) throw new Error('Enter NAV / Price.');
@@ -830,9 +708,7 @@ $('qaForm').addEventListener('submit', async e => {
     msg.textContent = savedLabels.length
       ? `Partial save before error (${err.message}). Already saved: ${savedLabels.join(', ')}. Check Recent Entries before retrying.`
       : 'Error: ' + err.message;
-  } finally {
-    if (btn) btn.disabled = false;
-  }
+  } finally { if (btn) btn.disabled = false; }
 });
 
 $('recentList').addEventListener('click', async e => {
@@ -849,6 +725,7 @@ function showTab(t) {
   document.querySelectorAll('.page').forEach(p => p.hidden = p.id !== 'p-' + t);
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   Object.values(charts).forEach(ch => ch && ch.resize());
+  if (typeof Scenarios !== 'undefined') Scenarios.resize();
 }
 
 function render(state) {
@@ -860,7 +737,8 @@ function render(state) {
   if (document.querySelectorAll('.page:not([hidden])').length === 0) showTab('overview');
   banners(c, state);
 
-  const tasks = [renderOverview, renderLoan, renderInv, renderMonth, renderScen];
+  const tasks = [renderOverview, renderLoan, renderInv, renderMonth];
+  if (!(isBgRefresh && activeTab === 'scen') && typeof Scenarios !== 'undefined') tasks.push(cArg => Scenarios.render(cArg));
   if (!(isBgRefresh && activeTab === 'settings')) tasks.push(renderSettings);
   if (isBgRefresh && activeTab === 'add') tasks.push(renderRecentEntries);
   else tasks.push(renderQuickAdd);
@@ -892,7 +770,6 @@ $('refresh').onclick = () => Store.refresh();
 $('signout').onclick = () => { Auth.signOut(); Store.stopAuto(); location.reload(); };
 $('tabs').onclick = e => { if (e.target.dataset.tab) showTab(e.target.dataset.tab); };
 document.addEventListener('click', e => { if (e.target.dataset.jump) showTab(e.target.dataset.jump); });
-$('wi').oninput = e => { wiValue = Number(e.target.value); if (lastC) renderScen(lastC); };
 
 $('addSimDisb').onclick = () => {
   const d = $('simDisbDate').value, a = Number($('simDisbAmt').value);
