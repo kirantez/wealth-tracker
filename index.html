@@ -13,16 +13,17 @@
     <h1>Wealth Tracker</h1>
   </div>
   <nav id="tabs" hidden>
-    <button type="button" data-tab="overview" class="on">Overview</button>
+    <button type="button" data-tab="overview"  class="on">Overview</button>
     <button type="button" data-tab="loan">Loan Dashboard</button>
     <button type="button" data-tab="inv">Investments</button>
+    <button type="button" data-tab="txn">Transactions</button>
     <button type="button" data-tab="month">Monthly</button>
     <button type="button" data-tab="scen">Scenarios</button>
     <button type="button" data-tab="settings">Settings</button>
   </nav>
   <div class="bar">
     <span id="updated" class="muted">Not loaded</span>
-    <button type="button" id="refresh" hidden>Refresh</button>
+    <button type="button" id="refresh" hidden>⟳ Refresh</button>
     <button type="button" id="theme">Dark</button>
     <button type="button" id="signout" hidden>Sign out</button>
   </div>
@@ -51,7 +52,9 @@
 
       <section class="card">
         <div class="head-row">
-          <h2>Remaining EMI Horizon: SIP Corpus vs. Home Loan Interest <small class="muted">(estimate, not guaranteed)</small></h2>
+          <h2>Remaining EMI Horizon: SIP Corpus vs. Home Loan Interest
+            <small class="muted">(estimate, not guaranteed)</small>
+          </h2>
         </div>
         <div class="two">
           <div id="beatHL"></div>
@@ -61,7 +64,9 @@
 
       <section class="card">
         <div class="head-row">
-          <h2>Monthly ₹1L Budget Split &amp; Usage <small class="muted" id="allocMonth"></small></h2>
+          <h2>Monthly Budget Split &amp; Usage
+            <small class="muted" id="allocMonth"></small>
+          </h2>
         </div>
         <div class="two">
           <div><canvas id="cAlloc1L"></canvas></div>
@@ -78,7 +83,7 @@
         <div class="card">
           <h2>Loan Balance Trend</h2>
           <canvas id="cLoan"></canvas>
-          <p class="muted">Grey = EMI-only baseline. Blue = actual payments, dashed where projected.</p>
+          <p class="muted">Grey = EMI-only baseline. Blue = actual, dashed = projected.</p>
         </div>
         <div class="card">
           <h2>Corpus Projection <small class="muted">(estimate, not guaranteed)</small></h2>
@@ -92,7 +97,7 @@
       <section class="card plan-bar">
         <div>
           <h2>Loan Tracking vs. Chosen Scenario Plan</h2>
-          <p class="muted" id="ldPlanNote">Compare your Base Plan, Chosen Smart Plan, and Actual Recorded + Live Forecast.</p>
+          <p class="muted" id="ldPlanNote">Compare Base Plan, Chosen Smart Plan, and Actual + Live Forecast.</p>
         </div>
         <div class="plan-picker">
           <label for="ldPlanSelect">Active Plan:</label>
@@ -112,12 +117,12 @@
         <div class="card">
           <h2>Balance Trend: Base vs. Planned vs. Actual</h2>
           <canvas id="cLoanPlan"></canvas>
-          <p class="muted">Grey = Base Plan. Green = Chosen Smart Plan. Blue solid = Actual recorded, Blue dashed = Live forecast.</p>
+          <p class="muted">Grey = Base. Green = Chosen Plan. Blue solid = Actual, dashed = Forecast.</p>
         </div>
         <div class="card">
           <h2>Balance Variance &amp; Principal Progress</h2>
           <canvas id="cLoanVar"></canvas>
-          <p class="muted">Positive = Actual balance is lower (ahead of Chosen Plan). Negative = behind Chosen Plan.</p>
+          <p class="muted">Positive = ahead of Chosen Plan. Negative = behind.</p>
         </div>
       </section>
 
@@ -126,7 +131,7 @@
           <h2>Disbursement Progress: Planned vs. Actual</h2>
           <canvas id="cDisb"></canvas>
           <div class="sim-box">
-            <h3>Simulate Future Disbursement <small class="muted">(in-memory only, never saved)</small></h3>
+            <h3>Simulate Future Disbursement <small class="muted">(never saved)</small></h3>
             <div class="sim-inputs">
               <input id="simDisbDate" type="date">
               <input id="simDisbAmt" type="number" placeholder="Amount (₹)" step="1000">
@@ -147,7 +152,7 @@
         <div class="head-row">
           <div>
             <h2>Monthly Projected Transactions: Chosen Plan vs. Actual Paid</h2>
-            <p class="muted">Shows planned disbursement, EMI, prepayment, SIP, and balance beside your actual recorded values.</p>
+            <p class="muted">Planned disbursement, EMI, prepayment, SIP, and balance vs. your actual recorded values.</p>
           </div>
           <div id="ldSchedPills" class="pills" style="margin:0">
             <button type="button" data-sf="rec12" class="on">Recorded + Next 12m</button>
@@ -161,14 +166,72 @@
 
     <!-- 3. INVESTMENTS -->
     <div id="p-inv" class="page" hidden>
-      <section class="two">
-        <div class="card"><h2>Invested vs Portfolio Value</h2><canvas id="cInv"></canvas></div>
-        <div class="card"><h2>Asset Allocation</h2><canvas id="cAlloc"></canvas></div>
+      <section class="card">
+        <div class="head-row">
+          <div>
+            <h2>Investment Portfolio</h2>
+            <p class="muted" id="navUpdatedAt">NAV last refreshed: never</p>
+          </div>
+          <div class="bar">
+            <button type="button" id="refreshNav" class="btn-sm">⟳ Refresh NAV</button>
+            <span id="navStatus" class="muted"></span>
+          </div>
+        </div>
+        <section id="invKpis" class="grid" style="margin-bottom:.8rem"></section>
+        <div id="invFundCards"></div>
       </section>
-      <section class="card"><h2>Fund-wise Holdings &amp; XIRR</h2><div id="funds" class="scroll"></div></section>
+
+      <section class="two">
+        <div class="card">
+          <h2>Asset Allocation</h2>
+          <canvas id="cAlloc"></canvas>
+        </div>
+        <div class="card">
+          <h2>Invested vs. Current Value</h2>
+          <canvas id="cInv"></canvas>
+        </div>
+      </section>
     </div>
 
-    <!-- 4. MONTHLY REVIEW -->
+    <!-- 4. TRANSACTIONS -->
+    <div id="p-txn" class="page" hidden>
+      <section class="card">
+        <div class="head-row">
+          <h2>All Transactions</h2>
+          <div class="bar">
+            <input id="txnSearch" type="text" placeholder="Search…"
+              style="width:160px;padding:.35rem .6rem;font-size:.85rem">
+            <button type="button" id="txnClearFilter" class="btn-xs">Clear filters</button>
+          </div>
+        </div>
+
+        <div id="txnTypePills" class="pills">
+          <button type="button" data-tt="all" class="on">All</button>
+          <button type="button" data-tt="EMI">EMI</button>
+          <button type="button" data-tt="Prepayment">Prepayment</button>
+          <button type="button" data-tt="InterestOnly">Pre-EMI</button>
+          <button type="button" data-tt="Disbursement">Disbursement</button>
+          <button type="button" data-tt="RateChange">Rate Change</button>
+          <button type="button" data-tt="SIP">MF SIP</button>
+          <button type="button" data-tt="Buy">ETF Buy</button>
+          <button type="button" data-tt="Sell">Sell / Redeem</button>
+          <button type="button" data-tt="Lumpsum">MF Lumpsum</button>
+        </div>
+
+        <div class="txn-filter-bar">
+          <label>From<input id="txnFrom" type="date"></label>
+          <label>To<input id="txnTo" type="date"></label>
+          <label id="txnFundWrap">Fund
+            <select id="txnFund"><option value="">All Funds</option></select>
+          </label>
+        </div>
+
+        <div id="txnSummaryBar" class="txn-summary-bar"></div>
+        <div id="txnList" class="scroll tall" style="margin-top:.5rem"></div>
+      </section>
+    </div>
+
+    <!-- 5. MONTHLY REVIEW -->
     <div id="p-month" class="page" hidden>
       <section class="card">
         <h2>Plan vs Actual, by Month</h2>
@@ -177,12 +240,14 @@
       </section>
     </div>
 
-    <!-- 5. SCENARIOS / COMPARATOR -->
+    <!-- 6. SCENARIOS -->
     <div id="p-scen" class="page" hidden>
       <section class="card">
         <div class="head-row">
           <div>
-            <h2>Base Plan <small class="muted">(Full Sanctioned Loan — synced across your devices via your private Sheet)</small></h2>
+            <h2>Base Plan
+              <small class="muted">(Full Sanctioned Loan — synced across devices via your Sheet)</small>
+            </h2>
           </div>
           <div class="bar">
             <span id="scenSyncStatus" class="muted"></span>
@@ -192,23 +257,31 @@
 
         <div class="base-grid">
           <div class="drag-field">
-            <div class="drag-head"><span>Sanctioned Loan Amount</span><input id="sb_amt" type="number" step="100000" min="500000" max="50000000"></div>
+            <div class="drag-head"><span>Sanctioned Loan Amount</span>
+              <input id="sb_amt" type="number" step="100000" min="500000" max="50000000">
+            </div>
             <input id="sb_amtRange" type="range" min="500000" max="20000000" step="100000">
           </div>
           <div class="drag-field">
-            <div class="drag-head"><span>Interest Rate (% p.a.)</span><input id="sb_rate" type="number" step="0.05" min="4" max="18"></div>
+            <div class="drag-head"><span>Interest Rate (% p.a.)</span>
+              <input id="sb_rate" type="number" step="0.05" min="4" max="18">
+            </div>
             <input id="sb_rateRange" type="range" min="5" max="14" step="0.05">
           </div>
           <div class="drag-field">
-            <div class="drag-head"><span>Tenure (Months)</span><input id="sb_ten" type="number" step="1" min="12" max="360"></div>
+            <div class="drag-head"><span>Tenure (Months)</span>
+              <input id="sb_ten" type="number" step="1" min="12" max="360">
+            </div>
             <input id="sb_tenRange" type="range" min="12" max="360" step="12">
           </div>
           <div class="drag-field">
-            <div class="drag-head"><span>Monthly Budget Ref (₹)</span><input id="sb_bud" type="number" step="5000" min="10000" max="500000"></div>
+            <div class="drag-head"><span>Monthly Budget Ref (₹)</span>
+              <input id="sb_bud" type="number" step="5000" min="10000" max="500000">
+            </div>
             <input id="sb_budRange" type="range" min="25000" max="250000" step="5000">
           </div>
           <div class="drag-field">
-            <div class="drag-head"><span>Loan Start Date (for SP-3/4 dates)</span></div>
+            <div class="drag-head"><span>Loan Start Date</span></div>
             <input id="sb_startDate" type="date">
           </div>
         </div>
@@ -219,7 +292,9 @@
       <section id="smartPlansGrid" class="scen-grid-2x2"></section>
 
       <section class="card">
-        <h2>Side-by-Side Comparison <small class="muted">(forecasts run up to each plan's own loan closure date; returns are estimates, not guaranteed)</small></h2>
+        <h2>Side-by-Side Comparison
+          <small class="muted">(forecasts up to each plan's closure; returns are estimates)</small>
+        </h2>
         <div id="scenMatrix" class="scroll"></div>
       </section>
 
@@ -235,21 +310,37 @@
       </section>
     </div>
 
-    <!-- 6. SETTINGS -->
+    <!-- 7. SETTINGS -->
     <div id="p-settings" class="page" hidden>
       <section class="two">
         <div class="card">
           <h2>1. Home Loan Setup</h2>
           <p class="muted">Saved to your Sheet's <code>Config</code> tab.</p>
           <form id="cfgForm" class="form-grid">
-            <label>Sanctioned Amount (₹)<input id="c_sanctioned" type="number" step="1000" placeholder="e.g. 8000000"></label>
-            <label>Loan Start Date<input id="c_startDate" type="date"></label>
-            <label>EMI Day of Month<input id="c_emiDay" type="number" min="1" max="28" placeholder="e.g. 5"></label>
-            <label>Tenure (months)<input id="c_tenure" type="number" min="1" placeholder="e.g. 240"></label>
-            <label>Monthly Budget Reference (₹)<input id="c_budget" type="number" step="500" placeholder="e.g. 100000"></label>
-            <label>Assumed Return (% p.a.)<input id="c_return" type="number" step="0.1" placeholder="e.g. 10"></label>
-            <label>Interest-Only Until (YYYY-MM, optional)<input id="c_ioUntil" type="text" placeholder="Blank if paying principal"></label>
-            <label>Original Sanction Rate (% p.a., optional baseline)<input id="c_origRate" type="number" step="0.01" placeholder="e.g. 7.3"></label>
+            <label>Sanctioned Amount (₹)
+              <input id="c_sanctioned" type="number" step="1000" placeholder="e.g. 8000000">
+            </label>
+            <label>Loan Start Date
+              <input id="c_startDate" type="date">
+            </label>
+            <label>EMI Day of Month
+              <input id="c_emiDay" type="number" min="1" max="28" placeholder="e.g. 5">
+            </label>
+            <label>Tenure (months)
+              <input id="c_tenure" type="number" min="1" placeholder="e.g. 240">
+            </label>
+            <label>Monthly Budget Reference (₹)
+              <input id="c_budget" type="number" step="500" placeholder="e.g. 100000">
+            </label>
+            <label>Assumed Return (% p.a.)
+              <input id="c_return" type="number" step="0.1" placeholder="e.g. 10">
+            </label>
+            <label>Interest-Only Until (YYYY-MM, optional)
+              <input id="c_ioUntil" type="text" placeholder="Blank if paying principal">
+            </label>
+            <label>Original Sanction Rate (% p.a., optional baseline)
+              <input id="c_origRate" type="number" step="0.01" placeholder="e.g. 7.3">
+            </label>
             <button type="submit" class="btn-primary">Save Loan Settings</button>
             <p id="cfgMsg" class="msg"></p>
           </form>
@@ -257,40 +348,61 @@
 
         <div class="stack">
           <div class="card">
-            <h2>2. Monthly ₹1L Plan Split</h2>
+            <h2>2. Monthly Plan Split</h2>
             <p class="muted">Auto-populates Prepayment, MF SIP &amp; ETF in Quick Add.</p>
             <form id="planForm" class="form-grid">
               <label>Effective From<input id="p_date" type="date" required></label>
-              <label>Monthly Prepayment Target (₹)<input id="p_prepay" type="number" step="500" placeholder="e.g. 15000"></label>
-              <label>Monthly MF SIP (₹)<input id="p_sip" type="number" step="500" placeholder="e.g. 25000"></label>
-              <label>Monthly ETF (₹)<input id="p_etf" type="number" step="500" placeholder="e.g. 5000"></label>
-              <label>Note (optional)<input id="p_note" type="text" placeholder="Initial plan"></label>
+              <label>Monthly Prepayment Target (₹)<input id="p_prepay" type="number" step="500"></label>
+              <label>Monthly MF SIP (₹)<input id="p_sip" type="number" step="500"></label>
+              <label>Monthly ETF (₹)<input id="p_etf" type="number" step="500"></label>
+              <label>Note (optional)<input id="p_note" type="text"></label>
               <button type="submit" class="btn-primary">Save Monthly Plan</button>
               <p id="planMsg" class="msg"></p>
             </form>
           </div>
 
           <div class="card">
-            <h2>3. Set Initial / New Interest Rate</h2>
-            <p class="muted">Required before loan projections appear.</p>
+            <h2>3. Set Interest Rate</h2>
             <form id="quickRateForm" class="form-grid">
               <label>Effective Date<input id="sr_date" type="date" required></label>
-              <label>Interest Rate (% p.a.)<input id="sr_rate" type="number" step="0.01" placeholder="e.g. 7.3" required></label>
+              <label>Interest Rate (% p.a.)<input id="sr_rate" type="number" step="0.01" required></label>
               <button type="submit" class="btn-primary">Save Interest Rate</button>
               <p id="srMsg" class="msg"></p>
             </form>
           </div>
 
           <div class="card">
-            <h2>4. Add Fund / ETF &amp; Default Monthly SIP</h2>
-            <p class="muted">Sets up funds for Quick Add.</p>
+            <h2>4. Add Fund / ETF</h2>
+            <p class="muted">Scheme code needed for live MF NAV. NSE ticker optional for ETF.</p>
             <form id="setFundForm" class="form-grid">
-              <label>Fund / ETF Name<input id="sf_name" type="text" required placeholder="e.g. Nifty 50 Index Fund"></label>
+              <label>Fund / ETF Name
+                <input id="sf_name" type="text" required placeholder="e.g. Parag Parikh Flexi Cap">
+              </label>
               <div class="two-sm">
-                <label>Type<select id="sf_type"><option value="MF">Mutual Fund</option><option value="ETF">ETF</option></select></label>
-                <label>Asset Class<select id="sf_cls"><option value="Equity">Equity</option><option value="Debt">Debt</option><option value="Gold">Gold</option><option value="Other">Other</option></select></label>
+                <label>Type
+                  <select id="sf_type">
+                    <option value="MF">Mutual Fund</option>
+                    <option value="ETF">ETF</option>
+                  </select>
+                </label>
+                <label>Asset Class
+                  <select id="sf_cls">
+                    <option value="Equity">Equity</option>
+                    <option value="Debt">Debt</option>
+                    <option value="Gold">Gold</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </label>
               </div>
-              <label>Default Monthly SIP / Buy (₹, optional)<input id="sf_sip" type="number" step="100" placeholder="e.g. 15000"></label>
+              <label>AMFI Scheme Code (MF only, e.g. 118955)
+                <input id="sf_scheme" type="text" placeholder="Leave blank for ETF">
+              </label>
+              <label>NSE Ticker (ETF only, e.g. NIFTYBEES)
+                <input id="sf_ticker" type="text" placeholder="Leave blank for MF">
+              </label>
+              <label>Default Monthly SIP / Buy (₹, optional)
+                <input id="sf_sip" type="number" step="100">
+              </label>
               <button type="submit" class="btn-primary">Save Fund</button>
               <p id="sfMsg" class="msg"></p>
             </form>
@@ -298,6 +410,7 @@
         </div>
       </section>
     </div>
+
   </div><!-- end .app-main -->
 
   <!-- RIGHT: Persistent Quick Add Panel -->
@@ -317,13 +430,16 @@
     <form id="qaForm" class="form-grid"></form>
     <p id="qaMsg" class="msg"></p>
     <details id="recentDetails" open>
-      <summary><b>Recent Entries</b> <small class="muted">(click Delete to undo)</small></summary>
+      <summary><b>Recent Entries</b>
+        <small class="muted">(click Edit or Delete)</small>
+      </summary>
       <div id="recentList" class="scroll" style="max-height:220px;margin-top:.5rem"></div>
     </details>
   </aside>
 
-  <!-- Collapsed Quick Add toggle button (mobile / collapsed state) -->
-  <button type="button" id="qaToggleBtn" class="qa-toggle-btn" hidden title="Open Quick Add">+ Add</button>
+  <button type="button" id="qaToggleBtn" class="qa-toggle-btn" hidden title="Open Quick Add">
+    + Add
+  </button>
 
 </div><!-- end .app-layout -->
 
@@ -336,8 +452,11 @@
 <script src="js/investEngine.js"></script>
 <script src="js/store.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/navFetch.js"></script>
 <script src="js/scenarios.js"></script>
 <script src="js/loanDashboard.js"></script>
+<script src="js/investments.js"></script>
+<script src="js/transactions.js"></script>
 <script src="js/quickAdd.js"></script>
 <script src="js/settings.js"></script>
 <script src="js/app.js"></script>
