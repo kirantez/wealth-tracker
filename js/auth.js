@@ -1,33 +1,73 @@
 const Auth = (() => {
-  let tokenClient, accessToken = null, expiresAt = 0;
+  const key = () => `wealthTracker.googleSession.${APP_CONFIG.CLIENT_ID}`;
+  let pending = null;
 
-  function init(onReady) {
-    tokenClient = google.accounts.oauth2.initTokenClient({
-      client_id: APP_CONFIG.CLIENT_ID,
-      scope: APP_CONFIG.SCOPES,
-      callback: () => {}
-    });
-    onReady && onReady();
+  function session() {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key()));
+      return saved?.token && saved.expiresAt > Date.now() + 60_000
+        ? saved
+        : null;
+    } catch {
+      return null;
+    }
   }
 
-  // Resolves with a valid token; prompts only if needed.
+  // Kept for pages that already call Auth.init() when Google loads.
+  function init(onReady) {
+    onReady?.();
+  }
+
   function getToken(interactive = true) {
-    if (accessToken && Date.now() < expiresAt - 60000) return Promise.resolve(accessToken);
-    return new Promise((resolve, reject) => {
-      tokenClient.callback = (resp) => {
-        if (resp.error) return reject(new Error(resp.error));
-        accessToken = resp.access_token;
-        expiresAt = Date.now() + resp.expires_in * 1000;
-        resolve(accessToken);
-      };
-      tokenClient.requestAccessToken({ prompt: interactive && !accessToken ? 'consent' : '' });
+    const saved = session();
+    if (saved) return Promise.resolve(saved.token);
+
+    if (!interactive) {
+      return Promise.reject(new Error('Session expired. Click Sign in to reconnect.'));
+    }
+    if (pending) return pending;
+    if (!window.google?.accounts?.oauth2) {
+      return Promise.reject(new Error('Google sign-in is still loading. Try again in a moment.'));
+    }
+
+    const request = new Promise((resolve, reject) => {
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: APP_CONFIG.CLIENT_ID,
+        scope: APP_CONFIG.SCOPES,
+        callback: response => {
+          if (response.error || !response.access_token) {
+            reject(new Error(response.error_description || response.error || 'No access token returned.'));
+            return;
+          }
+          try {
+            sessionStorage.setItem(key(), JSON.stringify({
+              token: response.access_token,
+              expiresAt: Date.now() + Number(response.expires_in) * 1000
+            }));
+            resolve(response.access_token);
+          } catch {
+            reject(new Error('This browser blocked session storage. Sign-in cannot be remembered here.'));
+          }
+        },
+        error_callback: error => {
+          reject(new Error(error.type === 'popup_closed'
+            ? 'Sign-in window closed. Click Sign in to try again.'
+            : 'Could not open Google sign-in. Check that popups are allowed.'));
+        }
+      });
+
+      client.requestAccessToken({ prompt: 'select_account' });
     });
+
+    pending = request.finally(() => { pending = null; });
+    return pending;
   }
 
   function signOut() {
-    if (accessToken) google.accounts.oauth2.revoke(accessToken);
-    accessToken = null; expiresAt = 0;
+    const token = session()?.token;
+    sessionStorage.removeItem(key());
+    if (token) window.google?.accounts?.oauth2?.revoke(token, () => {});
   }
 
-  return { init, getToken, signOut, isSignedIn: () => !!accessToken };
+  return { init, getToken, signOut, isSignedIn: () => Boolean(session()) };
 })();

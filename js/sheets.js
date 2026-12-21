@@ -5,7 +5,7 @@ const Sheets = (() => {
   let gidCache = null;
 
   async function api(path, opts = {}) {
-    const token = await Auth.getToken();
+    const token = await Auth.getToken(false);
     const res = await fetch(`${BASE}/${getId()}${path}`, {
       ...opts,
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
@@ -90,5 +90,5 @@ const Sheets = (() => {
       { method: 'PUT', body: JSON.stringify({ values: [[value]] }) });
   }
 
-  return { getId, setId, readAll, add, update, remove, getConfig, setConfig };
+  return { api, getId, setId, readAll, add, update, remove, getConfig, setConfig, uid };
 })();
