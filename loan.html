@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Loan Analytics · Wealth Tracker</title>
+<link rel="stylesheet" href="css/loan-analytics.css">
+<script defer src="js/config.js"></script>
+<script defer src="js/auth.js"></script>
+<script defer src="js/sheets.js"></script>
+<script defer src="js/loan-analytics-model.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<script defer src="js/loan-analytics.js"></script>
+<script async src="https://accounts.google.com/gsi/client"></script>
+</head>
+<body>
+<header><a class="brand" href="index.html">Wealth Tracker</a><nav aria-label="Main"><a href="index.html">Overview</a><a href="loan.html" aria-current="page">Loan</a><a href="entry.html">Quick Add</a><a href="settings.html">Settings</a></nav></header>
+<main>
+<div class="intro"><div><p class="eyebrow">HOME LOAN / ANALYTICS</p><h1>See your path to payoff.</h1><p class="muted">Your plan at sanction, your payments so far, and what extra principal could save.</p></div><button id="refresh" hidden>Refresh</button></div>
+<p id="status" role="status" aria-live="polite"></p>
+<form id="connection" class="panel" hidden>
+  <h2 id="connection-title">Connect your private Sheet</h2>
+  <label for="sheet-id">Sheet ID</label><input id="sheet-id" type="text" autocomplete="off" spellcheck="false">
+  <button class="primary" type="submit">Sign in and load</button>
+</form>
+<div id="analytics" hidden>
+  <section class="metrics" aria-label="Loan metrics">
+    <article class="panel"><p>Outstanding principal</p><strong id="balance">—</strong><small id="balance-note"></small></article>
+    <article class="panel"><p>Projected payoff</p><strong id="payoff">—</strong><small id="months"></small></article>
+    <article class="panel"><p>Interest saved by continuing</p><strong id="saved">—</strong><small>Compared with EMI only from now</small></article>
+  </section>
+  <div id="notes" class="notice" hidden></div>
+  <section class="panel">
+    <h2>Outstanding balance over time</h2>
+    <p id="path-note" class="muted"></p>
+    <div id="chart-wrap" class="chart"><canvas id="paths" role="img" aria-label="Outstanding balance over time. Payoff and interest figures are listed below."></canvas></div>
+    <div class="path-summary">
+      <div><b>Original sanction plan</b><span id="original-summary">Not set</span></div>
+      <div><b>EMI only from now</b><span id="baseline-summary">—</span></div>
+      <div><b>Continue prepaying</b><span id="smart-summary">—</span></div>
+    </div>
+  </section>
+  <section class="panel" id="scenario" hidden>
+    <h2>Try a different prepayment</h2><p class="muted">Changes here are never written to your Sheet.</p>
+    <div class="controls"><div><label for="slider">Extra principal per month</label><input id="slider" type="range" min="0" step="any"></div>
+      <div><label for="extra">Exact amount (₹)</label><input id="extra" type="number" min="0" step="0.01" inputmode="decimal"></div>
+      <button id="zero" type="button">EMI only</button><button id="reset" type="button">Reset to saved plan</button></div>
+    <p id="outflow" class="muted" aria-live="polite"></p>
+  </section>
+  <div class="detail-grid" id="details" hidden>
+    <section class="panel"><div class="heading"><h2>Where each payment goes</h2><select id="grain" aria-label="Breakdown period"><option value="year">Yearly</option><option value="month">Monthly</option></select></div><p class="muted">Recorded and projected payments are separate bars.</p><div class="chart small"><canvas id="payments" role="img" aria-label="Breakdown of loan payments"></canvas></div></section>
+    <section class="panel"><h2>Remaining interest</h2><p class="muted">Both paths start from the same outstanding balance.</p><p id="interest-note"></p><div id="interest-wrap" class="chart small"><canvas id="interest" role="img" aria-label="Remaining interest comparison"></canvas></div></section>
+  </div>
+  <section class="panel" id="original-panel">
+    <h2>Original sanction plan</h2>
+    <p id="original-info" class="muted">Save the original terms once. Later updates to your loan or rate won’t change this reference.</p>
+    <form id="original-form">
+      <div class="detail-grid">
+        <div><label for="original-amount">Original sanctioned amount (₹)</label><input id="original-amount" type="number" min="1" step="0.01" required></div>
+        <div><label for="original-rate">Original annual rate (%)</label><input id="original-rate" type="number" min="0" max="100" step="any" required></div>
+        <div><label for="original-tenure">Original tenure (months)</label><input id="original-tenure" type="number" min="1" max="600" required></div>
+        <div><label for="original-date">First EMI date</label><input id="original-date" type="date" required></div>
+      </div>
+      <p class="muted">The illustration assumes the full amount was drawn one EMI period before the first payment and the original rate stayed constant.</p>
+      <button class="primary" type="submit">Save original plan</button>
+    </form>
+    <p id="original-status" role="status" aria-live="polite"></p>
+  </section>
+</div>
+</main>
+</body></html>

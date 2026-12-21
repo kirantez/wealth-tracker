@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Store test</title>
+<style>body{font-family:sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem}
+button{padding:.6rem 1rem;margin:.3rem 0}pre{background:#f4f4f4;padding:1rem;overflow:auto;max-height:60vh}</style></head>
+<body><h2>Store test</h2>
+<button id="signin">1. Sign in</button>
+<button id="load">2. Load and compute</button>
+<pre id="out">Ready. Save your Sheet ID on test.html first.</pre>
+<script src="https://accounts.google.com/gsi/client" async defer onload="Auth.init()"></script>
+<script src="js/config.js"></script><script src="js/auth.js"></script><script src="js/sheets.js"></script>
+<script src="js/loanEngine.js"></script><script src="js/investEngine.js"></script><script src="js/store.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const show = t => $('out').textContent = typeof t === 'string' ? t : JSON.stringify(t, null, 2);
+const run = fn => async () => { try { await fn(); } catch (e) { show('ERROR: ' + e.message); } };
+$('signin').onclick = run(async () => { await Auth.getToken(); show('Signed in.'); });
+$('load').onclick = run(async () => {
+  const s = await Store.refresh();
+  if (s.error) return show('ERROR: ' + s.error);
+  const c = s.computed;
+  show({
+    loadedAt: s.loadedAt, missingConfig: c.missing,
+    loanStatus: c.loan ? c.loan.status : c.loanError,
+    loanSummary: c.loan && c.loan.summary,
+    plannedPrepayment: c.plannedPrepayment, plannedSip: c.plannedSip,
+    portfolio: c.inv && c.inv.totals, corpus: c.corpus,
+    netPosition: c.netPosition, warnings: c.warnings
+  });
+});
+</script></body></html>

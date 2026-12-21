@@ -1,42 +1,76 @@
 <!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Connection test</title>
-  <style>body{font-family:sans-serif;max-width:640px;margin:2rem auto;padding:0 1rem}
-  button{padding:.6rem 1rem;margin:.3rem 0}pre{background:#f4f4f4;padding:1rem;overflow:auto}</style>
-</head>
-<body>
-  <h2>Wealth Tracker: connection test</h2>
-  <input id="sid" placeholder="Sheet ID" style="width:100%;padding:.5rem">
-  <button id="save">Save Sheet ID</button><br>
-  <button id="signin">1. Sign in with Google</button><br>
-  <button id="read">2. Read Config tab</button><br>
-  <button id="write">3. Write + read + delete a test row (Disbursements)</button>
-  <pre id="out">Ready.</pre>
+<html><head><meta charset="utf-8"><title>Loan engine tests</title>
+<style>body{font-family:sans-serif;max-width:700px;margin:2rem auto;padding:0 1rem}
+.ok{color:#0a7a2f}.bad{color:#c00;font-weight:bold}</style></head>
+<body><h2>Loan engine tests</h2><div id="out"></div>
+<script src="js/loanEngine.js"></script>
+<script>
+const out = document.getElementById('out');
+const check = (name, cond, detail='') => {
+  out.insertAdjacentHTML('beforeend',
+    `<p class="${cond?'ok':'bad'}">${cond?'PASS':'FAIL'}: ${name} <small>${detail}</small></p>`);
+};
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+const base = {
+  config: { startDate:'2030-01-01', emiDay:5, tenureMonths:12 },
+  disbursements: [{ date:'2030-01-01', amount:100000 }],
+  rateHistory: [{ effectiveDate:'2030-01-01', ratePct:12 }],
+  emiHistory: [], loanTxns: [], asOf:'2029-12-31'
+};
 
-  <script src="https://accounts.google.com/gsi/client" async defer onload="boot()"></script>
-  <script src="js/config.js"></script>
-  <script src="js/auth.js"></script>
-  <script src="js/sheets.js"></script>
-  <script>
-    const out = t => document.getElementById('out').textContent =
-      typeof t === 'string' ? t : JSON.stringify(t, null, 2);
-    const $ = id => document.getElementById(id);
-    $('sid').value = Sheets.getId() || '';
-    $('save').onclick = () => { Sheets.setId($('sid').value); out('Sheet ID saved in this browser.'); };
-    function boot() { Auth.init(); }
-    const run = fn => async () => { try { await fn(); } catch (e) { out('ERROR: ' + e.message); } };
+// 1. Hand check: 1,00,000 at 12% for 12 months => EMI 8884.88, first interest 1000
+let r = LoanEngine.build(base);
+check('EMI = 8884.88', near(r.rows[0].emi, 8884.88, 0.01), r.rows[0].emi);
+check('Month 1 interest = 1000, principal = 7884.88',
+  r.rows[0].interestC === 1000 && near(r.rows[0].principalC, 7884.88, 0.01));
+check('Total interest about 6618.55', near(r.summary.contractual.totalInterest, 6618.55, 1), r.summary.contractual.totalInterest);
+check('Closes in 12 months, balance 0', r.summary.contractual.months === 12 && r.rows[11].balanceC === 0);
+check('No prepayment => interest saved 0', r.summary.interestSaved === 0);
 
-    $('signin').onclick = run(async () => { await Auth.getToken(); out('Signed in.'); });
-    $('read').onclick = run(async () => out(await Sheets.getConfig()));
-    $('write').onclick = run(async () => {
-      const r = await Sheets.add('Disbursements', { date: '2000-01-01', amount: 1, note: 'TEST' });
-      const after = await Sheets.readAll('Disbursements');
-      await Sheets.remove('Disbursements', r.id);
-      const end = await Sheets.readAll('Disbursements');
-      out({ added: r, rowsWhileTestExisted: after.length, rowsAfterDelete: end.length });
-    });
-  </script>
-</body>
-</html>
+// 2. Prepayment shortens tenure, contractual stays the same
+r = LoanEngine.build({ ...base, plannedPrepayment: 10000 });
+check('Prepay 10k: closes earlier', r.summary.actual.months < 12, r.summary.actual.label);
+check('Prepay 10k: contractual still 12', r.summary.contractual.months === 12);
+check('Prepay 10k: interest saved > 0', r.summary.interestSaved > 0, r.summary.interestSaved);
+check('EMI not lowered by prepayment', r.rows[0].emi === r.rows[3].emi);
+
+// 3. No disbursement
+check('No disbursement status', LoanEngine.build({ ...base, disbursements: [] }).status === 'NO_DISBURSEMENT');
+
+// 4. Rate change at month 6 raises EMI, tenure unchanged
+r = LoanEngine.build({ ...base, rateHistory: [...base.rateHistory, { effectiveDate:'2030-07-01', ratePct:13 }] });
+check('Rate up: EMI rises at month 6', r.rows[6].emi > r.rows[5].emi, `${r.rows[5].emi} -> ${r.rows[6].emi}`);
+check('Rate up: contractual tenure unchanged', r.summary.contractual.months === 12);
+
+// 5. Staged disbursement
+r = LoanEngine.build({ ...base, disbursements: [{date:'2030-01-01',amount:50000},{date:'2030-04-01',amount:50000}] });
+check('Staged: month 1 interest = 500', r.rows[0].interestC === 500);
+check('Staged: EMI rises at 2nd disbursement', r.rows[3].emi > r.rows[2].emi);
+check('Staged: closes in 12 months', r.summary.contractual.months === 12);
+
+// 6. Interest-only for first 3 months
+r = LoanEngine.build({ ...base, config: { ...base.config, interestOnlyUntil:'2030-03' } });
+check('Interest-only: principal 0 for 3 months', r.rows.slice(0,3).every(x => x.principalC === 0) && r.rows[2].balanceC === 100000);
+check('Interest-only: later EMI higher than 8884.88', r.rows[3].emi > 8884.88, r.rows[3].emi);
+
+// 7. Your case: 80L, 7.3%, 240-month tenure, flat 70,000 a month
+const big = { ...base, config: { startDate:'2030-01-01', emiDay:5, tenureMonths:240 },
+  disbursements: [{ date:'2030-01-01', amount:8000000 }],
+  rateHistory: [{ effectiveDate:'2030-01-01', ratePct:7.3 }] };
+const e = LoanEngine.build(big).rows[0].emi;
+r = LoanEngine.build({ ...big, plannedPrepayment: 70000 - e });
+check('80L @7.3%, EMI + prepay = 70,000: closes in about 196 months (195 to 197)',
+  r.summary.actual.months >= 195 && r.summary.actual.months <= 197,
+  `EMI ${e}, closes ${r.summary.actual.label}`);
+
+// 8. Logged actuals are used, not assumed
+r = LoanEngine.build({ ...base, asOf:'2030-02-28', loanTxns: [
+  { date:'2030-01-05', type:'EMI', amount:8884.88 },
+  { date:'2030-02-05', type:'EMI', amount:8884.88 },
+  { date:'2030-02-05', type:'Prepayment', amount:10000 }] });
+check('Actuals: outstanding about 74151.39', near(r.summary.outstandingNow, 74151.39, 0.05), r.summary.outstandingNow);
+check('Actuals: interest paid about 1921.15', near(r.summary.interestPaidToDate, 1921.15, 0.05), r.summary.interestPaidToDate);
+check('Actuals: first 2 months marked actual', r.rows[0].status==='actual' && r.rows[1].status==='actual');
+r = LoanEngine.build({ ...base, asOf:'2030-02-28', loanTxns: [{ date:'2030-01-05', type:'EMI', amount:8884.88 }] });
+check('Missing month flagged as unrecorded, not assumed paid', r.rows[1].status==='unrecorded' && r.warnings.length > 0);
+</script></body></html>

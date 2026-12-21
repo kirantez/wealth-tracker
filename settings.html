@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Settings · Wealth Tracker</title><link rel="stylesheet" href="css/wealth-entry.css"></head>
+<body data-page="settings"><header><a class="brand" href="index.html">Wealth Tracker</a><nav aria-label="Main navigation"><a href="index.html">Overview</a><a href="entry.html">Quick Add</a><a href="settings.html">Settings</a></nav></header><main>
+<h1>Settings</h1><p>Set up the loan and monthly plan here. No spreadsheet editing needed.</p>
+
+<section id="connect-panel" class="card"><h2>Connect your private Sheet</h2><p>Use the Google account that owns the Sheet.</p><label>Sheet ID<input id="sid" autocomplete="off"></label><button id="connect" disabled>Sign in with Google</button><p id="connection" role="status" aria-live="polite">Loading Google sign-in…</p></section>
+<section id="workspace" hidden>
+<form class="card" id="loan" novalidate><h2>Home loan setup</h2><div class="field-grid">
+<label>Sanctioned amount (₹)<input name="sanctionedAmount" inputmode="decimal" placeholder="e.g. 8000000"></label>
+<label>Tenure (months)<input name="tenureMonths" inputmode="numeric" placeholder="e.g. 240 for 20 years"></label>
+<label>Loan start date<input type="date" name="startDate"></label><label>EMI due day<input name="emiDay" inputmode="numeric" placeholder="1–31"></label>
+<label>Payment mode<select name="mode"><option value="principal">Interest + principal</option><option value="interest">Interest only initially</option></select></label>
+<label id="until" hidden>Interest-only through (inclusive)<input type="month" name="interestOnlyUntil"></label></div>
+<p class="hint">The sanctioned amount is not added to your balance. Log fund releases under <a href="entry.html#disbursement">Disbursement</a>.</p>
+<fieldset id="initial-rate"><legend>Initial interest rate</legend><p class="hint">Enter the bank’s annual rate and when it takes effect.</p><div class="field-grid"><label>Annual rate (%)<input name="rate" inputmode="decimal" placeholder="e.g. 7.3"></label><label>Effective date<input name="rateDate" type="date"></label></div></fieldset>
+<p id="existing-rate"></p><button type="submit">Save loan settings</button></form>
+<form class="card" id="plan" novalidate><h2>Monthly plan</h2><p>Your EMI is calculated separately. The amounts below are optional targets, not transactions.</p><div class="field-grid">
+<label>Reference budget (₹)<input name="monthlyBudget" inputmode="decimal" placeholder="e.g. 100000"></label><label>Plan effective date<input name="date" type="date"></label>
+<label>Extra principal target (₹)<input name="prepaymentTarget" inputmode="decimal"></label><label>Mutual fund SIP target (₹)<input name="sip" inputmode="decimal"></label><label>ETF target (₹)<input name="etf" inputmode="decimal"></label>
+<label>Assumed annual investment return (%)<input name="assumedReturnPct" inputmode="decimal"></label></div>
+<p class="hint">Fixed contribution targets; no automatic step-ups or reallocation of bonuses.</p><button type="submit">Save monthly plan</button></form>
+</section>
+</main><script src="js/config.js"></script><script src="js/auth.js"></script><script src="js/sheets.js"></script><script src="js/loanEngine.js"></script><script src="js/investEngine.js"></script><script src="js/store.js"></script><script src="js/wealth-entry.js"></script></body></html>
