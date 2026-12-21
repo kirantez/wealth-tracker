@@ -1,27 +1,9 @@
 const Scenarios = (() => {
   const SCEN_KEY = 'wealthTracker.scenarios.v3';
-  const $ = id => document.getElementById(id);
-  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const inr = n => n == null ? '—' : (n < 0 ? '-' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
-  const short = n => {
-    if (n == null) return '—';
-    const a = Math.abs(n), s = n < 0 ? '-' : '';
-    if (a >= 1e7) return `${s}₹${(a / 1e7).toFixed(2)} Cr`;
-    if (a >= 1e5) return `${s}₹${(a / 1e5).toFixed(2)} L`;
-    return inr(n);
-  };
-  const cls = n => n == null ? '' : n >= 0 ? 'pos' : 'neg';
-  const row = (a, b) => `<div class="row"><span>${a}</span><b>${b}</b></div>`;
-  const moneyAxis = { y: { ticks: { callback: v => short(v) } } };
-  const moneyTip = { tooltip: { callbacks: { label: i => `${i.dataset.label || i.label}: ${inr(i.raw)}` } } };
+  const { $, esc, inr, short, cls, row, drawChart, moneyAxis, moneyTip, saveConfigMap } = UI;
 
   let state = null, built = false, eventsBound = false, lastComputed = null;
-  const sCharts = {};
-
-  function draw(key, id, cfg) {
-    if (sCharts[key]) sCharts[key].destroy();
-    sCharts[key] = new Chart($(id), cfg);
-  }
+  let dirty = false, saveTimer = null, syncLabel = 'Synced ✓', onSwitchCb = null;
 
   function addMonthsStr(dateStr, addM) {
     const [y, m, d] = String(dateStr || Store.today()).slice(0, 10).split('-').map(Number);
@@ -68,6 +50,8 @@ const Scenarios = (() => {
     const base = defaultBase(c);
     const ret = c?.returnPct ?? 10;
     return {
+      activePlan: 0,
+      updatedAt: 0,
       base,
       plans: [
         { name: 'Smart Plan 1 (Full · Balanced)', hasPhases: false, prepayType: 'monthly', prepayAmt: 15000, prepayMonth: 12, sip: 25000, returnPct: ret },
@@ -78,20 +62,62 @@ const Scenarios = (() => {
     };
   }
 
-  function loadState(c) {
-    if (state) return state;
-    try {
-      const saved = JSON.parse(localStorage.getItem(SCEN_KEY));
-      if (saved?.base && Array.isArray(saved.plans) && saved.plans.length === 4) {
-        state = saved;
-        return state;
-      }
-    } catch {}
-    state = defaultState(c);
+  function setSyncLabel(txt) {
+    syncLabel = txt;
+    if ($('scenSyncStatus')) $('scenSyncStatus').textContent = txt;
+    if ($('ldSyncBadge')) $('ldSyncBadge').textContent = txt;
+  }
+
+  function syncFromSheet(c) {
+    const rawCfg = Store.state.raw?.config || {};
+    if (rawCfg.scenariosConfig && !dirty) {
+      try {
+        const remote = JSON.parse(rawCfg.scenariosConfig);
+        if (remote?.base && Array.isArray(remote.plans) && remote.plans.length === 4) {
+          const localTime = state?.updatedAt || 0;
+          if (!state || (remote.updatedAt || 0) >= localTime) {
+            state = { activePlan: 0, updatedAt: 0, ...remote };
+            try { localStorage.setItem(SCEN_KEY, JSON.stringify(state)); } catch {}
+            built = false;
+            setSyncLabel('Synced to Sheet ✓');
+            return state;
+          }
+        }
+      } catch {}
+    }
+    if (!state) {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SCEN_KEY));
+        if (saved?.base && Array.isArray(saved.plans) && saved.plans.length === 4) {
+          state = { activePlan: 0, updatedAt: 0, ...saved };
+          return state;
+        }
+      } catch {}
+      state = defaultState(c);
+    }
     return state;
   }
 
-  const saveState = () => { try { localStorage.setItem(SCEN_KEY, JSON.stringify(state)); } catch {} };
+  function persist(immediateCloud = false) {
+    if (!state) return;
+    state.updatedAt = Date.now();
+    dirty = true;
+    try { localStorage.setItem(SCEN_KEY, JSON.stringify(state)); } catch {}
+    setSyncLabel('Saving to Sheet…');
+
+    clearTimeout(saveTimer);
+    const runSave = async () => {
+      try {
+        await saveConfigMap([['scenariosConfig', JSON.stringify(state)]]);
+        dirty = false;
+        setSyncLabel('Synced to Sheet ✓');
+      } catch {
+        setSyncLabel('Saved locally (sign in to sync)');
+      }
+    };
+    if (immediateCloud) void runSave();
+    else saveTimer = setTimeout(runSave, 1500);
+  }
 
   function simulatePlan(base, plan) {
     const P = Math.max(1000, Number(base.amount) || 0);
@@ -101,12 +127,13 @@ const Scenarios = (() => {
     const budget = Number(base.budget) || 0;
     const baseEmi = LoanEngine.pmt(P, rate, N);
     const ret = Number(plan.returnPct) || 0;
+    const startD = base.startDate || Store.today();
 
-    // SP-1 & SP-2: Full Day-0 disbursement (unchanged)
     if (!plan.hasPhases) {
       const sip = Math.max(0, Number(plan.sip) || 0);
-      let bal = P, totalInterest = 0;
-      const balances = [Math.round(P)];
+      let bal = P, totalInterest = 0, corpus = 0, invested = 0;
+      const mi = ret / 1200, balances = [Math.round(P)], schedule = [];
+
       for (let m = 1; m <= N; m++) {
         if (bal <= 0.01) break;
         const interest = bal * r;
@@ -115,31 +142,36 @@ const Scenarios = (() => {
         if (plan.prepayType === 'monthly') prepay = Math.max(0, Number(plan.prepayAmt) || 0);
         else if (plan.prepayType === 'once' && m === Math.max(1, Math.round(Number(plan.prepayMonth) || 1))) prepay = Math.max(0, Number(plan.prepayAmt) || 0);
         prepay = Math.min(prepay, Math.max(0, bal - emiPrin));
+        const loanPay = Math.min(bal + interest, baseEmi);
         bal = Math.max(0, bal - emiPrin - prepay);
         totalInterest += interest;
+        corpus = corpus * (1 + mi) + sip;
+        invested += sip;
         balances.push(Math.round(bal));
+        schedule.push({
+          m, month: addMonthsStr(startD, m - 1).slice(0, 7),
+          disbursed: m === 1 ? P : 0, rate, loanPay, interest, principal: emiPrin,
+          prepay, sip, totalOutflow: loanPay + prepay + sip, balance: bal, corpus, isIO: false
+        });
       }
-      const months = balances.length - 1;
-      const inv = InvestEngine.project(0, sip, ret, months);
+      const months = balances.length - 1, profit = corpus - invested;
       const monthlyOutflow = baseEmi + (plan.prepayType === 'monthly' ? (Number(plan.prepayAmt) || 0) : 0) + sip;
       return {
         emi: baseEmi, peakEmi: baseEmi, firstLoanPay: baseEmi,
         firstOutflow: monthlyOutflow, peakOutflow: monthlyOutflow,
         months, label: LoanEngine.fmtMonths(months),
-        totalInterest, balances, invested: inv.contributions, corpus: inv.futureValue, profit: inv.gain,
-        beatDiff: inv.gain - totalInterest, monthlyOutflow, overBudget: monthlyOutflow - budget,
+        totalInterest, balances, schedule, invested, corpus, profit,
+        beatDiff: profit - totalInterest, monthlyOutflow, overBudget: monthlyOutflow - budget,
         totalDrawn: P, phaseWarn: '', phaseStats: []
       };
     }
 
-    // SP-3 & SP-4: Phased disbursements with per-phase Prepayment & SIP
     const indexed = (plan.phases || []).map((ph, pi) => ({
-      pi,
-      date: ph.date,
+      pi, date: ph.date,
       amount: Math.max(0, Number(ph.amount) || 0),
       prepay: Math.max(0, Number(ph.prepay) || 0),
       sip: Math.max(0, Number(ph.sip) || 0),
-      m: ph.date ? Math.max(1, monthDiff(base.startDate, ph.date) + 1) : 1
+      m: ph.date ? Math.max(1, monthDiff(startD, ph.date) + 1) : 1
     }));
 
     const valid = indexed.filter(x => x.date && x.amount > 0).sort((a, b) => a.m - b.m || a.pi - b.pi);
@@ -153,16 +185,14 @@ const Scenarios = (() => {
     if (!valid.length) {
       return {
         emi: 0, peakEmi: 0, firstLoanPay: 0, firstOutflow: 0, peakOutflow: 0,
-        months: 0, label: '0y 0m', totalInterest: 0, balances: [0],
+        months: 0, label: '0y 0m', totalInterest: 0, balances: [0], schedule: [],
         invested: 0, corpus: 0, profit: 0, beatDiff: 0, monthlyOutflow: 0,
         overBudget: -budget, totalDrawn: 0, phaseWarn, phaseStats: []
       };
     }
 
     const byMonth = {};
-    valid.forEach(x => {
-      if (x.m <= N) (byMonth[x.m] || (byMonth[x.m] = [])).push(x);
-    });
+    valid.forEach(x => { if (x.m <= N) (byMonth[x.m] || (byMonth[x.m] = [])).push(x); });
     const lastPhaseMonth = Math.min(N, Math.max(...valid.map(x => x.m)));
 
     let bal = 0, balC = 0, emi = 0, wasIO = false, started = false;
@@ -170,18 +200,12 @@ const Scenarios = (() => {
     let totalInterest = 0, peakEmi = 0, firstLoanPay = 0;
     let firstOutflow = 0, peakOutflow = 0, worstOverBudget = -Infinity;
     let corpus = 0, invested = 0;
-    const mi = ret / 1200;
-    const balances = [0];
-    const phaseStats = {};
+    const mi = ret / 1200, balances = [0], schedule = [], phaseStats = {};
 
     for (let m = 1; m <= N; m++) {
       const entries = byMonth[m] || [];
       let d = 0;
-      entries.forEach(x => {
-        d += x.amount;
-        activePrepay = x.prepay;
-        activeSip = x.sip;
-      });
+      entries.forEach(x => { d += x.amount; activePrepay = x.prepay; activeSip = x.sip; });
       if (d > 0) { bal += d; balC += d; started = true; }
 
       const isIO = (plan.phaseMode === 'io') && (m < lastPhaseMonth);
@@ -190,22 +214,20 @@ const Scenarios = (() => {
       wasIO = isIO;
 
       if (balC > 0.01) {
-        const ic = balC * r;
-        const pc = isIO ? 0 : Math.min(balC, Math.max(0, emi - ic));
+        const ic = balC * r, pc = isIO ? 0 : Math.min(balC, Math.max(0, emi - ic));
         balC = Math.max(0, balC - pc);
       }
 
-      let schedPay = 0;
+      let schedPay = 0, interest = 0, emiPrin = 0, prepay = 0;
       if (bal > 0.01) {
-        const interest = bal * r;
-        const emiPrin = isIO ? 0 : Math.min(bal, Math.max(0, emi - interest));
+        interest = bal * r;
+        emiPrin = isIO ? 0 : Math.min(bal, Math.max(0, emi - interest));
         schedPay = isIO ? interest : Math.min(bal + interest, emi);
-        const prepay = Math.min(activePrepay, Math.max(0, bal - emiPrin));
+        prepay = Math.min(activePrepay, Math.max(0, bal - emiPrin));
         bal = Math.max(0, bal - emiPrin - prepay);
         totalInterest += interest;
       }
 
-      // Record per-phase snapshot in the month each phase begins
       entries.forEach(x => {
         const out = schedPay + x.prepay + x.sip;
         phaseStats[x.pi] = { loanPay: schedPay, outflow: out, over: out - budget, isIO };
@@ -218,24 +240,26 @@ const Scenarios = (() => {
         worstOverBudget = Math.max(worstOverBudget, monthOutflow - budget);
         if (firstLoanPay === 0 && schedPay > 0) firstLoanPay = schedPay;
         if (firstOutflow === 0 && monthOutflow > 0) firstOutflow = monthOutflow;
-
         corpus = corpus * (1 + mi) + activeSip;
         invested += activeSip;
       }
 
       balances.push(Math.round(bal));
+      schedule.push({
+        m, month: addMonthsStr(startD, m - 1).slice(0, 7),
+        disbursed: d, rate, loanPay: schedPay, interest, principal: emiPrin,
+        prepay, sip: started ? activeSip : 0, totalOutflow: monthOutflow, balance: bal, corpus, isIO
+      });
+
       if (m >= lastPhaseMonth && bal <= 0.01) break;
     }
 
-    const months = balances.length - 1;
-    const profit = corpus - invested;
+    const months = balances.length - 1, profit = corpus - invested;
     return {
-      emi: peakEmi, peakEmi, firstLoanPay,
-      firstOutflow, peakOutflow,
+      emi: peakEmi, peakEmi, firstLoanPay, firstOutflow, peakOutflow,
       months, label: LoanEngine.fmtMonths(months),
-      totalInterest, balances, invested, corpus, profit,
-      beatDiff: profit - totalInterest,
-      monthlyOutflow: peakOutflow,
+      totalInterest, balances, schedule, invested, corpus, profit,
+      beatDiff: profit - totalInterest, monthlyOutflow: peakOutflow,
       overBudget: worstOverBudget === -Infinity ? -budget : worstOverBudget,
       totalDrawn, phaseWarn, phaseStats
     };
@@ -312,7 +336,6 @@ const Scenarios = (() => {
                 <input id="sp_pmon_${i}" type="number" min="1" max="360" value="${p.prepayMonth}">
               </div>
             </div>
-
             <div class="smart-ctrl">
               <div class="smart-ctrl-top">
                 <span>Monthly Investment (SIP/ETF)</span>
@@ -320,7 +343,6 @@ const Scenarios = (() => {
               </div>
               <input id="sp_srange_${i}" type="range" min="0" max="150000" step="1000" value="${Math.min(150000, p.sip)}">
             </div>
-
             <div class="smart-ctrl">
               <div class="smart-ctrl-top">
                 <span>Assumed Return (% p.a., est.)</span>
@@ -332,7 +354,7 @@ const Scenarios = (() => {
         <div class="smart-metrics" id="sp_out_${i}"></div>
         <div class="smart-beat" id="sp_beat_${i}"></div>
         <div class="smart-actions">
-          <span class="muted" id="sp_note_${i}"></span>
+          <button type="button" class="btn-xs" id="sp_use_${i}" data-use="${i}">Use in Loan Dashboard</button>
           <button type="button" class="btn-sm" data-apply="${i}">Save to Monthly Plan</button>
         </div>
       </div>`).join('');
@@ -384,15 +406,12 @@ const Scenarios = (() => {
           if (!el) return;
           const st = res.phaseStats[pi];
           if (!st) { el.innerHTML = '<span>Enter date &amp; amount > 0</span>'; return; }
-          const overTxt = st.over > 0.5
-            ? `<span class="over">Over budget by ${inr(st.over)}</span>`
-            : `<span class="ok">${inr(-st.over)} left</span>`;
+          const overTxt = st.over > 0.5 ? `<span class="over">Over budget by ${inr(st.over)}</span>` : `<span class="ok">${inr(-st.over)} left</span>`;
           el.innerHTML = `<span>${st.isIO ? 'Pre-EMI' : 'EMI'}: <b>${inr(st.loanPay)}</b> · Total: <b>${inr(st.outflow)}</b></span>${overTxt}`;
         });
 
         if ($('sp_pstat_' + i)) {
-          const stEl = $('sp_pstat_' + i);
-          const overCap = res.totalDrawn > b.amount + 1;
+          const stEl = $('sp_pstat_' + i), overCap = res.totalDrawn > b.amount + 1;
           stEl.className = 'phase-status' + (overCap || !res.totalDrawn ? ' warn' : '');
           stEl.textContent = `Drawn: ${short(res.totalDrawn)} / ${short(b.amount)}${res.phaseWarn ? ' · ' + res.phaseWarn : ' (100% drawn)'}`;
         }
@@ -418,9 +437,12 @@ const Scenarios = (() => {
         ? `Beats HL interest by ${short(res.beatDiff)} (est. profit − HL interest)`
         : `Trails HL interest by ${short(-res.beatDiff)} (est. profit − HL interest)`;
 
-      $('sp_note_' + i).textContent = !p.hasPhases && p.prepayType === 'once'
-        ? `Includes 1-time ${short(p.prepayAmt)} in M${p.prepayMonth}`
-        : 'Pre-tax estimate, not guaranteed';
+      const useBtn = $('sp_use_' + i);
+      if (useBtn) {
+        const isActive = (state.activePlan || 0) === i;
+        useBtn.textContent = isActive ? 'Active on Loan Dashboard ✓' : 'Use in Loan Dashboard';
+        useBtn.style.opacity = isActive ? '1' : '.8';
+      }
     });
 
     const cols = [{ label: 'Base Plan', r: baseRes, ph: false }, ...results.map((r, i) => ({ label: `SP-${i + 1}`, r, ph: state.plans[i].hasPhases }))];
@@ -441,22 +463,19 @@ const Scenarios = (() => {
     const maxM = Math.max(baseRes.months, ...results.map(r => r.months));
     const labels = Array.from({ length: maxM + 1 }, (_, i) => i % 12 === 0 ? `Y${i / 12}` : `M${i}`);
     const colors = ['#94a3b8', '#4f46e5', '#059669', '#d97706', '#0284c7'];
-    draw('scenLoan', 'cScenLoan', {
+    drawChart('scenLoan', 'cScenLoan', {
       type: 'line',
       data: {
         labels,
         datasets: cols.map((c, idx) => ({
-          label: c.label,
-          data: labels.map((_, m) => c.r.balances[m] ?? 0),
-          borderColor: colors[idx],
-          borderDash: idx === 0 ? [5, 4] : undefined,
-          pointRadius: 0
+          label: c.label, data: labels.map((_, m) => c.r.balances[m] ?? 0),
+          borderColor: colors[idx], borderDash: idx === 0 ? [5, 4] : undefined, pointRadius: 0
         }))
       },
       options: { scales: { ...moneyAxis, x: { ticks: { maxTicksLimit: 12 } } }, plugins: moneyTip }
     });
 
-    draw('scenProfit', 'cScenProfit', {
+    drawChart('scenProfit', 'cScenProfit', {
       type: 'bar',
       data: {
         labels: cols.map(c => c.label),
@@ -481,29 +500,29 @@ const Scenarios = (() => {
       ['sb_bud', 'sb_budRange', 'budget']
     ].forEach(([numId, rngId, key]) => {
       $(numId).addEventListener('input', e => {
-        loadState(lastComputed);
+        syncFromSheet(lastComputed);
         state.base[key] = Number(e.target.value) || 0;
         $(rngId).value = state.base[key];
-        saveState(); updateOutputs();
+        persist(false); updateOutputs(); onSwitchCb && onSwitchCb();
       });
       $(rngId).addEventListener('input', e => {
-        loadState(lastComputed);
+        syncFromSheet(lastComputed);
         state.base[key] = Number(e.target.value) || 0;
         $(numId).value = state.base[key];
-        saveState(); updateOutputs();
+        persist(false); updateOutputs(); onSwitchCb && onSwitchCb();
       });
     });
 
     $('sb_startDate').addEventListener('change', e => {
-      loadState(lastComputed);
+      syncFromSheet(lastComputed);
       state.base.startDate = e.target.value || Store.today();
-      saveState(); updateOutputs();
+      persist(false); updateOutputs(); onSwitchCb && onSwitchCb();
     });
 
     $('scenResetBase').onclick = () => {
-      loadState(lastComputed);
+      syncFromSheet(lastComputed);
       state.base = defaultBase(lastComputed);
-      syncBaseInputs(); saveState(); updateOutputs();
+      syncBaseInputs(); persist(true); updateOutputs(); onSwitchCb && onSwitchCb();
     };
 
     const grid = $('smartPlansGrid');
@@ -530,7 +549,7 @@ const Scenarios = (() => {
         const [, pi] = e.target.dataset.psip.split('-').map(Number);
         p.phases[pi].sip = Math.max(0, Number(e.target.value) || 0);
       }
-      saveState(); updateOutputs();
+      persist(false); updateOutputs(); onSwitchCb && onSwitchCb();
     });
 
     grid.addEventListener('change', e => {
@@ -539,10 +558,10 @@ const Scenarios = (() => {
       if (e.target.id === `sp_ptype_${i}`) {
         p.prepayType = e.target.value;
         $(`sp_pmwrap_${i}`).hidden = p.prepayType !== 'once';
-        saveState(); updateOutputs();
+        persist(false); updateOutputs(); onSwitchCb && onSwitchCb();
       } else if (e.target.id === `sp_pmode_${i}`) {
         p.phaseMode = e.target.value;
-        saveState(); updateOutputs();
+        persist(false); updateOutputs(); onSwitchCb && onSwitchCb();
       }
     });
 
@@ -550,30 +569,22 @@ const Scenarios = (() => {
       if (e.target.dataset.padd != null) {
         const i = Number(e.target.dataset.padd), p = state.plans[i];
         const prev = p.phases[p.phases.length - 1];
-        p.phases.push({
-          date: prev ? addMonthsStr(prev.date, 6) : state.base.startDate,
-          amount: 0,
-          prepay: prev ? (prev.prepay ?? 0) : 15000,
-          sip: prev ? (prev.sip ?? 0) : 25000
-        });
-        renderPhaseRows(i); saveState(); updateOutputs();
+        p.phases.push({ date: prev ? addMonthsStr(prev.date, 6) : state.base.startDate, amount: 0, prepay: prev ? (prev.prepay ?? 0) : 15000, sip: prev ? (prev.sip ?? 0) : 25000 });
+        renderPhaseRows(i); persist(true); updateOutputs(); onSwitchCb && onSwitchCb();
       } else if (e.target.dataset.pfill != null) {
         const i = Number(e.target.dataset.pfill), p = state.plans[i];
         const drawn = p.phases.reduce((s, x) => s + (Number(x.amount) || 0), 0);
         const rem = Math.max(0, state.base.amount - drawn);
         if (rem <= 0) return;
         const prev = p.phases[p.phases.length - 1];
-        p.phases.push({
-          date: prev ? addMonthsStr(prev.date, 6) : state.base.startDate,
-          amount: rem,
-          prepay: prev ? (prev.prepay ?? 0) : 15000,
-          sip: prev ? (prev.sip ?? 0) : 25000
-        });
-        renderPhaseRows(i); saveState(); updateOutputs();
+        p.phases.push({ date: prev ? addMonthsStr(prev.date, 6) : state.base.startDate, amount: rem, prepay: prev ? (prev.prepay ?? 0) : 15000, sip: prev ? (prev.sip ?? 0) : 25000 });
+        renderPhaseRows(i); persist(true); updateOutputs(); onSwitchCb && onSwitchCb();
       } else if (e.target.dataset.pdel) {
         const [i, pi] = e.target.dataset.pdel.split('-').map(Number);
         state.plans[i].phases.splice(pi, 1);
-        renderPhaseRows(i); saveState(); updateOutputs();
+        renderPhaseRows(i); persist(true); updateOutputs(); onSwitchCb && onSwitchCb();
+      } else if (e.target.dataset.use != null) {
+        setActiveIndex(Number(e.target.dataset.use));
       } else if (e.target.dataset.apply != null) {
         const i = Number(e.target.dataset.apply), p = state.plans[i];
         let pre = 0, sip = 0;
@@ -581,18 +592,14 @@ const Scenarios = (() => {
           const sorted = (p.phases || []).filter(x => x.date && Number(x.amount) > 0).sort((a, b) => a.date.localeCompare(b.date));
           const finalPh = sorted[sorted.length - 1];
           if (!finalPh) return alert('Add at least one phase first.');
-          pre = Number(finalPh.prepay) || 0;
-          sip = Number(finalPh.sip) || 0;
+          pre = Number(finalPh.prepay) || 0; sip = Number(finalPh.sip) || 0;
         } else {
-          pre = p.prepayType === 'monthly' ? p.prepayAmt : 0;
-          sip = p.sip;
+          pre = p.prepayType === 'monthly' ? p.prepayAmt : 0; sip = p.sip;
         }
         if (!confirm(`Save ${p.name}${p.hasPhases ? ' (final phase targets)' : ''} — Monthly Prepayment: ${inr(pre)}, SIP: ${inr(sip)} — to your Sheet's PlanSplit?`)) return;
         e.target.disabled = true; e.target.textContent = 'Saving…';
         try {
-          await Sheets.add('PlanSplit', {
-            effectiveDate: Store.today(), loanPayment: '', prepaymentTarget: pre, sip, etf: 0, note: `Applied from ${p.name}`
-          });
+          await Sheets.add('PlanSplit', { effectiveDate: Store.today(), loanPayment: '', prepaymentTarget: pre, sip, etf: 0, note: `Applied from ${p.name}` });
           await Store.refresh();
           e.target.textContent = 'Saved ✓';
         } catch (err) { alert('Save failed: ' + err.message); e.target.textContent = 'Save to Monthly Plan'; }
@@ -603,18 +610,43 @@ const Scenarios = (() => {
 
   function render(c) {
     lastComputed = c;
-    loadState(c);
+    syncFromSheet(c);
     bindEvents();
     if (!built) {
       syncBaseInputs();
       buildShells();
     }
+    setSyncLabel(syncLabel);
     updateOutputs();
   }
 
-  function resize() {
-    Object.values(sCharts).forEach(ch => ch && ch.resize());
+  function getComparison(c) {
+    lastComputed = c;
+    syncFromSheet(c);
+    const baseRes = simulatePlan(state.base, { hasPhases: false, prepayType: 'monthly', prepayAmt: 0, sip: 0, returnPct: 0 });
+    const idx = Math.min(3, Math.max(0, Number(state.activePlan) || 0));
+    const chosenPlan = state.plans[idx];
+    const chosenRes = simulatePlan(state.base, chosenPlan);
+    return {
+      activeIndex: idx,
+      plans: state.plans.map(p => p.name),
+      base: state.base,
+      baseRes,
+      chosenPlan,
+      chosenRes,
+      syncLabel
+    };
   }
 
-  return { render, resize };
+  function setActiveIndex(idx) {
+    syncFromSheet(lastComputed);
+    state.activePlan = Math.min(3, Math.max(0, Number(idx) || 0));
+    persist(true);
+    if (built) updateOutputs();
+    onSwitchCb && onSwitchCb();
+  }
+
+  function onChange(fn) { onSwitchCb = fn; }
+
+  return { render, getComparison, setActiveIndex, onChange };
 })();
